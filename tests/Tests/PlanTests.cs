@@ -114,6 +114,19 @@ public class ShoppingTests
     }
 
     [Fact]
+    public void Things_never_bought_are_left_off_every_list_until_bought_again()
+    {
+        var s = PlanChanges.Apply(Plan(), new() { DontBuy = [" ONION ", "onion", "salt", "Chick"] });
+        Assert.Equal(["ONION", "salt", "Chick"], s.DontBuy);
+        Assert.Equal(["Bread", "Chicken", "Rice", "Tortilla"], Shopping.List(s, ShopWed).Select(l => l.Name));
+        Assert.Equal(["Tortilla"], Shopping.List(s, ShopSat).Select(l => l.Name));
+        Assert.Contains(s.Recipes.Single(r => r.Id == Curry.Id).Ingredients, i => i.Name == "Onion");
+        s = PlanChanges.Apply(s, new() { BuyAgain = ["Onion"] });
+        Assert.Equal(1.5m, Line(s, "Onion").Amount);
+        Assert.Throws<PlanException>(() => PlanChanges.Apply(s, new() { DontBuy = [" "] }));
+    }
+
+    [Fact]
     public void Amounts_follow_the_portions_cooked() => Assert.Equal(600, Line(CurryPortions(Plan(), 4), "Chicken").Amount);
 
     [Fact]

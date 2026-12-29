@@ -17,6 +17,10 @@ public static class PlanChanges
             Marks = c.DeleteShoppingDays.Count == 0
                 ? state.Marks
                 : [.. state.Marks.Where(m => !c.DeleteShoppingDays.Contains(m.ShoppingDayId))],
+            DontBuy = c.DontBuy.Count + c.BuyAgain.Count == 0
+                ? state.DontBuy
+                : [.. state.DontBuy.Concat(c.DontBuy.Select(n => n.Trim())).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Except(c.BuyAgain.Select(n => n.Trim()), StringComparer.OrdinalIgnoreCase)],
         };
         Validate(next, c);
         return next;
@@ -72,6 +76,8 @@ public static class PlanChanges
                 Require(p.Kind != PartKind.Cooked || p.CookItemId is not null, $"{where}: {p.Name} is not linked to a cooking session.");
                 Require(p.Kind != PartKind.Quick || next.Recipe(p.RecipeId) is not null, $"{where}: the recipe for {p.Name} does not exist.");
             }
+
+        Require(c.DontBuy.All(n => !string.IsNullOrWhiteSpace(n)), "Something that is never bought needs a name.");
 
         var items = next.Cookings.SelectMany(k => k.Items).Select(i => i.Id).ToList();
         Require(items.Distinct().Count() == items.Count, "Two cooked items have the same id.");

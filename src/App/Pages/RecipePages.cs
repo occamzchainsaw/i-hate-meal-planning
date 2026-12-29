@@ -64,7 +64,7 @@ sealed class RecipePage(Guid id, int? planned = null) : Page
             amount.Width = 92;
             DockPanel.SetDock(amount, Dock.Left);
             var row = new DockPanel { HorizontalSpacing = 10 };
-            row.Children.AddRange([amount, Ui.Text(i.Name)]);
+            row.Children.AddRange([amount, Ui.Column(0, Ui.Text(i.Name), Plan.IsBought(i.Name) ? null : Ui.Small("Not on the shopping list"))]);
             return row;
         }))));
         if (r.Steps.Count > 0)

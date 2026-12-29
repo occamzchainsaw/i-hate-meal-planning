@@ -59,6 +59,7 @@ sealed class ShoppingPage(Guid? dayId) : Page
             page.Children.Add(Ui.Heading("In the basket"));
             page.Children.Add(Ui.Rows(lines.Where(l => l.Checked).Select(l => Row(day, l))));
         }
+        page.Children.Add(Ui.Secondary("Things you never buy", () => Open(new DontBuyPage())));
         page.Children.Add(Ui.Confirm("Remove this shopping day", "Really remove? Its ticks and your own items go too.", () => Save(_ => new() { DeleteShoppingDays = [day.Id] }, () => { _day = null; Redraw(); })));
         return page;
     }
@@ -86,6 +87,7 @@ sealed class ShoppingPage(Guid? dayId) : Page
         var more = Ui.Icon("M12,5 L12,5.1 M12,12 L12,12.1 M12,19 L12,19.1", $"Change or remove {line.Name}", () => { });
         more.Click += (_, _) => Ui.Menu(more, [
             .. line.Manual ? [] : new (string, Action)[] { ("Change amount", () => { _editing = line.Key; _amount.Text = line.Needed?.ToString("0.##") ?? ""; Redraw(); }) },
+            .. line.Manual ? [] : new (string, Action)[] { ("Never buy this", () => Save(_ => new() { DontBuy = [line.Name] })) },
             ("Remove from list", () => Model.Mark(Shopping.Remove(Plan, day, line, DateTimeOffset.UtcNow)))]);
         var row = Ui.Fill(tick, more);
         row.HorizontalSpacing = 0;
@@ -130,5 +132,47 @@ sealed class ShoppingPage(Guid? dayId) : Page
         _new.Text = "";
         Model.Mark(Shopping.AddManual(day, name, DateTimeOffset.UtcNow));
         _new.Focus();
+    }
+}
+
+/// <summary>Ingredients that stay in the recipes but are left off every shopping list.</summary>
+sealed class DontBuyPage : Page
+{
+    readonly TextBox _new = Ui.Input("Name of an ingredient", example: "Water");
+    bool _hooked;
+
+    public override string Title => "Things you never buy";
+    public override bool Typing => !string.IsNullOrEmpty(_new.Text);
+
+    public override Control Body()
+    {
+        var names = Plan.DontBuy.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        return Ui.Column(12, Ui.Text("They stay in your recipes but never go on a shopping list. The name has to match the one in the recipe.", 14, Ui.Muted),
+            names.Count == 0 ? Ui.Text("Nothing yet.", color: Ui.Muted) : Ui.Rows(names.Select(n =>
+            {
+                var row = Ui.Fill(Ui.Text(n, weight: FontWeight.SemiBold), Ui.Link("Buy again", () => Save(_ => new() { BuyAgain = [n] }), $"Buy {n} again"));
+                row.Margin = new(14, 2, 4, 2);
+                return row;
+            })));
+    }
+
+    public override Control Bar()
+    {
+        PlainItemPage.Detach(_new);
+        if (!_hooked)
+        {
+            _hooked = true;
+            _new.KeyDown += (_, e) => { if (e.Key == Key.Enter) Add(); };
+        }
+        var add = Ui.Primary("Add", Add);
+        add.Width = 80;
+        return Ui.Fill(_new, add);
+    }
+
+    void Add()
+    {
+        if (string.IsNullOrWhiteSpace(_new.Text)) return;
+        var name = _new.Text.Trim();
+        Save(_ => new() { DontBuy = [name] }, () => { _new.Text = ""; Redraw(); });
     }
 }

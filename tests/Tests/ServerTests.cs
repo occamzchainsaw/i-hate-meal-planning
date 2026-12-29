@@ -86,6 +86,15 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public void Things_never_bought_survive_a_restart()
+    {
+        _store.Apply(new ChangeSet { DontBuy = ["Water", "Salt"] });
+        Assert.Equal(["Salt", "Water"], new Store(_dir).State.DontBuy.Order());
+        _store.Apply(new ChangeSet { BuyAgain = ["SALT"] });
+        Assert.Equal(["Water"], new Store(_dir).State.DontBuy);
+    }
+
+    [Fact]
     public async Task Changes_made_on_an_old_plan_or_with_an_error_are_refused_whole()
     {
         _store.Apply(Everything());
@@ -202,6 +211,10 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Contains("is a shopping day", await Call("set_shopping_day", """{ "date": "2030-01-09", "shopping": true }"""));
         Assert.Contains("450 g", await Call("get_shopping_list", """{ "date": "2030-01-02" }"""));
         Assert.Contains("Dish soap", await Call("add_to_shopping_list", """{ "date": "2030-01-02", "items": ["Dish soap"] }"""));
+        Assert.Contains("chicken", await Call("set_dont_buy", """{ "names": ["chicken"] }"""));
+        Assert.DoesNotContain("450 g", await Call("get_shopping_list", """{ "date": "2030-01-02" }"""));
+        Assert.DoesNotContain("chicken", await Call("set_dont_buy", """{ "names": ["Chicken"], "dontBuy": false }"""));
+        Assert.Contains("450 g", await Call("get_shopping_list", """{ "date": "2030-01-02" }"""));
         Assert.Contains("Deleted", await Call("delete_cooking", $$"""{ "id": "{{Session.Id}}" }"""));
     }
 }

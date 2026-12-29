@@ -103,6 +103,10 @@ public sealed record PlanState
     public IReadOnlyList<Meal> Meals { get; set; } = [];
     public IReadOnlyList<ShoppingDay> ShoppingDays { get; set; } = [];
     public IReadOnlyList<ShoppingMark> Marks { get; set; } = [];
+    /// <summary>Names of ingredients that are never bought, such as water. They stay in the recipes.</summary>
+    public IReadOnlyList<string> DontBuy { get; set; } = [];
+
+    public bool IsBought(string name) => !DontBuy.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase);
 
     public Recipe? Recipe(Guid? id) => id is null ? null : Recipes.FirstOrDefault(r => r.Id == id);
 }
@@ -119,6 +123,8 @@ public sealed record ChangeSet
     public IReadOnlyList<Guid> DeleteCookings { get; set; } = [];
     public IReadOnlyList<Guid> DeleteMeals { get; set; } = [];
     public IReadOnlyList<Guid> DeleteShoppingDays { get; set; } = [];
+    public IReadOnlyList<string> DontBuy { get; set; } = [];
+    public IReadOnlyList<string> BuyAgain { get; set; } = [];
 }
 
 public sealed record ServerInfo(string Version, int ApiVersion);
@@ -129,7 +135,7 @@ public sealed record ErrorResponse(string Error);
 public static class Api
 {
     /// <summary>Raised when an older app or server can no longer talk to the other.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
@@ -140,4 +146,5 @@ public static class Api
 [JsonSerializable(typeof(PairRequest))]
 [JsonSerializable(typeof(PairResponse))]
 [JsonSerializable(typeof(ErrorResponse))]
+[JsonSerializable(typeof(string))]
 public sealed partial class CoreJson : JsonSerializerContext;

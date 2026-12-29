@@ -47,7 +47,7 @@ public sealed record MealInput(DateOnly Date, MealSlot Slot, IReadOnlyList<MealP
 public sealed record RecipeSummary(Guid Id, string Name, int Portions, int? Minutes, int? KcalPerPortion);
 public sealed record PlanView(DateOnly From, DateOnly To, IReadOnlyList<Cooking> Cookings, IReadOnlyList<Meal> Meals, IReadOnlyList<DateOnly> ShoppingDays, IReadOnlyList<ProblemView> Problems);
 public sealed record ProblemView(DateOnly Date, MealSlot? Slot, string Problem);
-public sealed record ShoppingView(DateOnly Date, DateOnly? NextShoppingDay, IReadOnlyList<ShoppingItemView> Items);
+public sealed record ShoppingView(DateOnly Date, DateOnly? NextShoppingDay, IReadOnlyList<ShoppingItemView> Items, [property: Description("Never put on any list.")] IReadOnlyList<string> DontBuy);
 public sealed record ShoppingItemView(string Name, string Amount, string For, bool InBasket);
 
 [McpServerToolType]
@@ -60,6 +60,7 @@ public sealed class McpTools(Store store)
         recipe ingredients to a list by hand.
         To plan a week, call get_recipes and get_plan, then save the whole week with one save_plan call. It is saved completely
         or not at all. Read the problems it returns: they show meals without food and portions without a meal.
+        Ingredients that are never bought, such as water, are marked with set_dont_buy and stay in the recipes.
         Give the same ingredient the same name everywhere, so the shopping list can add the amounts up.
         """;
 
@@ -191,10 +192,16 @@ public sealed class McpTools(Store store)
         return List(store.ApplyMarks([.. items.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => Shopping.AddManual(day, i, DateTimeOffset.UtcNow))]), day);
     });
 
+    [McpServerTool(Name = "set_dont_buy", Destructive = false), Description("Marks ingredients that are never bought, such as water, or takes the mark off. They stay in the recipes but are left off every shopping list. Returns everything that is marked.")]
+    public IReadOnlyList<string> SetDontBuy(
+        [Description("Ingredient names exactly as written in the recipes. Upper and lower case do not matter. 'Water' does not cover 'water or stock'.")] IReadOnlyList<string> names,
+        [Description("False puts them back on the shopping lists.")] bool dontBuy = true) =>
+        Guard(() => store.Apply(_ => dontBuy ? new() { DontBuy = names } : new() { BuyAgain = names }).DontBuy);
+
     static ShoppingDay Day(PlanState s, DateOnly date) => s.ShoppingDays.FirstOrDefault(d => d.Date == date) ?? throw new PlanException($"{date:yyyy-MM-dd} is not a shopping day.");
 
     static ShoppingView List(PlanState s, ShoppingDay day) =>
-        new(day.Date, Shopping.NextShop(s, day), [.. Shopping.List(s, day).Select(l => new ShoppingItemView(l.Name, Amounts.Format(l.Amount, l.Unit), l.Why, l.Checked))]);
+        new(day.Date, Shopping.NextShop(s, day), [.. Shopping.List(s, day).Select(l => new ShoppingItemView(l.Name, Amounts.Format(l.Amount, l.Unit), l.Why, l.Checked))], s.DontBuy);
 
     static PlanView View(PlanState s, DateOnly from, DateOnly to)
     {

@@ -21,6 +21,7 @@ public static class Shopping
         var needs = new Dictionary<string, Need>();
         void Add(string name, decimal? amount, string unit, string why)
         {
+            if (!state.IsBought(name)) return;
             var (factor, u) = Amounts.Base(unit);
             var key = Key(name, u);
             if (!needs.TryGetValue(key, out var need)) needs[key] = need = new(name.Trim(), u);

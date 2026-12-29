@@ -332,6 +332,30 @@ public sealed class AppTests : IAsyncLifetime
     });
 
     [Fact]
+    public Task Marks_things_that_are_never_bought() => Run(async () =>
+    {
+        Fill();
+        await Start();
+        await Click("Shopping");
+        await Pick("Change or remove Salt", "Never buy this");
+        await Until(() => !All<Button>().Any(b => NameOf(b).StartsWith("Salt")));
+        Assert.Equal(["Salt"], _store.State.DontBuy);
+        await Click("Things you never buy");
+        await Type("Name of an ingredient", "onion");
+        await ClickAndSave("Add");
+        await Picture("dont-buy");
+        await ClickAndSave("Buy Salt again");
+        Assert.Equal(["onion"], _store.State.DontBuy);
+        await Click("Back");
+        await Picture("shopping-dont-buy");
+        Assert.True(Sees("Salt") && !Sees("Onion"));
+        await Click("Recipes");
+        await Click(Curry.Name);
+        Assert.True(Sees("Not on the shopping list"));
+        await Picture("recipe-dont-buy");
+    });
+
+    [Fact]
     public Task Saves_a_recipe_and_keeps_typing_when_the_plan_changes() => Run(async () =>
     {
         await Start();
