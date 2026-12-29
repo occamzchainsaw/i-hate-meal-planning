@@ -47,6 +47,16 @@ jobs:
       - run: dotnet publish src/App.Desktop -c Release -r ${{ matrix.rid }} --self-contained -o app -p:Version=$VERSION
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y squashfs-tools
+      - name: Check that it starts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process app/MealPlanning.exe -PassThru
+          Start-Sleep 15
+          $app.Refresh()
+          "Window: '$($app.MainWindowTitle)'"
+          if ($app.HasExited -or $app.MainWindowTitle -ne "I hate meal planning") { exit 1 }
+          $app.Kill()
       - name: Make the installer
         run: |
           dotnet tool install vpk --tool-path tools --version $(grep -oPm1 '(?<=<VelopackVersion>)[^<]+' Directory.Build.props)
@@ -111,12 +121,18 @@ jobs:
           sleep 25
           mkdir pictures
           adb exec-out screencap -p > pictures/start.png
+          texts() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null; adb exec-out cat /sdcard/ui.xml | grep -oE '(text|content-desc)="[^"]+"|bounds="[^"]+"' | paste -sd' ' | sed 's/ \(text\|content-desc\)=/\n&/g'; }
+          texts | tee pictures/start.txt
           # The first text box, to see whether the keyboard leaves room for the page.
           adb shell input tap 540 420
           sleep 5
           adb exec-out screencap -p > pictures/keyboard.png
+          echo "With the keyboard open:"
+          texts
+          adb shell dumpsys input_method | grep -m2 -E "mInputShown|mImeWindowVis" || true
           adb logcat -d > pictures/log.txt
           adb shell pidof $app || { grep -A40 "FATAL\|AndroidRuntime" pictures/log.txt; exit 1; }
+          grep -q "Connect to your server" pictures/start.txt
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: android-pictures, path: pictures }
