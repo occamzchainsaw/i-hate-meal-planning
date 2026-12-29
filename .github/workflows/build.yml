@@ -1,9 +1,13 @@
-# Every push is tested and built. A tag such as v0.2.0 also publishes a release, which the apps then offer as an update.
+# Every push is tested and built. "Run workflow" on the Actions page also publishes a release, which the apps then offer as an update.
 name: Build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, such as 0.2.0
+        required: true
 permissions:
   contents: read
 env:
@@ -20,11 +24,18 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with: { dotnet-version: 10.0.x }
       - id: version
-        name: Take the version from the tag
+        name: Choose the version
+        env:
+          RELEASE: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(grep -oPm1 '(?<=<Version>)[^<]+' Directory.Build.props)
-          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#v}; fi
-          [[ $version =~ ^[0-9]+\.[0-9]{1,2}\.[0-9]{1,2}$ ]] || { echo "The tag should look like v1.2.3"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then version=${RELEASE#v}; fi
+          [[ $version =~ ^[0-9]+\.[0-9]{1,2}\.[0-9]{1,2}$ ]] || { echo "The version should look like 1.2.3"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            latest=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName // "v0.0.0"')
+            [ "v$version" != "$latest" ] && [ "$(printf '%s\n' "v$version" "$latest" | sort -V | tail -1)" = "v$version" ] || { echo "The version must be higher than $latest"; exit 1; }
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: dotnet test tests/Tests
 
@@ -75,10 +86,10 @@ jobs:
         with: { dotnet-version: 10.0.x }
       - run: dotnet workload install android
       - name: Build, signed with a throwaway key
-        if: github.ref_type != 'tag'
+        if: github.event_name != 'workflow_dispatch'
         run: dotnet publish src/App.Android -c Release -o out -p:Version=$VERSION
       - name: Build, signed with the release key
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'workflow_dispatch'
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -162,7 +173,7 @@ jobs:
           docker run -d --name server -p 8080:8080 $IMAGE:latest
           curl --retry 10 --retry-all-errors --retry-delay 1 -fsS localhost:8080/api/info
           docker exec server dotnet MealPlanning.Server.dll pair
-      - if: github.ref_type == 'tag'
+      - if: github.event_name == 'workflow_dispatch'
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -171,8 +182,8 @@ jobs:
 
   # Last and in one step, so the apps never see half a release.
   release:
-    if: github.ref_type == 'tag'
-    needs: [desktop, android-start, server]
+    if: github.event_name == 'workflow_dispatch'
+    needs: [test, desktop, android-start, server]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -181,4 +192,5 @@ jobs:
         with: { path: files, pattern: "release-*", merge-multiple: true }
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#v}" --generate-notes
+          VERSION: ${{ needs.test.outputs.version }}
+        run: gh release create "v$VERSION" files/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
