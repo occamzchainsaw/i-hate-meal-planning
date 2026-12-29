@@ -8,6 +8,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MealPlanning.App;
+using MealPlanning.App.Pages;
 using MealPlanning.Core;
 using MealPlanning.Server;
 using Microsoft.AspNetCore.Builder;
@@ -329,6 +330,80 @@ public sealed class AppTests : IAsyncLifetime
         await _model.RefreshAsync();
         await Until(() => _model.Waiting == 0);
         Assert.Equal(2, _store.State.Marks.Count);
+    });
+
+    [Fact]
+    public Task Scrolling_stops_as_soon_as_in_other_Android_apps() => Run(async () =>
+    {
+        // From Android's formula, for flicks of 200, 1000 and 4000 dp a second.
+        foreach (var (v, distance, seconds) in new[] { (200, 11.8, 0.17), (1000, 193.6, 0.56), (-4000, -2150, 1.54) })
+        {
+            var f = Fling.Of(v);
+            Assert.True(Math.Abs(f.Distance / distance - 1) < 0.03 && Math.Abs(f.Seconds / seconds - 1) < 0.03, $"{v}: {f}");
+        }
+        Assert.True(Fling.Progress(0) == 0 && Fling.Progress(1) == 1 && Fling.Progress(0.3) > 0.6);
+
+        Fill();
+        await Start();
+        var view = All<ScrollViewer>().First(v => v.Tag is WeekPage);
+        double speed = 0, from = 0;
+        view.AddHandler(Avalonia.Input.InputElement.ScrollGestureInertiaStartingEvent, (_, e) => (speed, from) = (e.Inertia.Y, view.Offset.Y), handledEventsToo: true);
+
+        async Task Flick(double step)
+        {
+            // Tried again if the computer is too busy to move the finger evenly.
+            for (var attempt = 0; attempt < 20; attempt++)
+            {
+                (speed, view.Offset) = (0, default);
+                var y = 700.0;
+                var finger = _window.TouchBegin(new(200, y));
+                for (var i = 0; i < 8; i++)
+                {
+                    await Task.Delay(10);
+                    _window.TouchMove(finger, new(200, y -= step));
+                }
+                _window.TouchEnd(finger, new(200, y));
+                if (speed != 0) return;
+            }
+            Assert.Fail("The flick was never recognised.");
+        }
+        async Task<double> Rest()
+        {
+            var time = System.Diagnostics.Stopwatch.StartNew();
+            var (last, moved) = (view.Offset.Y, 0.0);
+            while (time.Elapsed.TotalSeconds - moved < 0.4)
+            {
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                await Task.Delay(5);
+                if (view.Offset.Y != last) (last, moved) = (view.Offset.Y, time.Elapsed.TotalSeconds);
+            }
+            return moved;
+        }
+
+        await Flick(5);
+        var took = await Rest();
+        var (far, long_) = Fling.Of(speed);
+        Assert.True(far > 1 && Math.Abs(view.Offset.Y - from - far) < 1, $"{speed}: went {view.Offset.Y - from}, not {far}");
+        Assert.True(took < long_ + 0.3, $"{speed}: took {took}, not {long_}");
+
+        // Touching the page stops it.
+        await Flick(9);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        await Task.Delay(30);
+        var hold = _window.TouchBegin(new(5, 500));
+        var at = view.Offset.Y;
+        await Rest();
+        Assert.Equal(at, view.Offset.Y);
+        Assert.True(at < from + Fling.Of(speed).Distance - 5);
+        _window.TouchEnd(hold, new(5, 500));
+
+        // It does not go past the end.
+        view.Offset = new(0, 1e6);
+        await Settle();
+        var end = view.Offset.Y;
+        await Flick(60);
+        await Rest();
+        Assert.Equal(end, view.Offset.Y);
     });
 
     [Fact]

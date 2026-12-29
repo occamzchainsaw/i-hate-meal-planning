@@ -70,6 +70,7 @@ sealed class Shell : UserControl
         _platform = platform;
         Background = Ui.Ground;
         UseColours();
+        Fling.Use(_scroll);
         _timer = new(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => _ = Model.RefreshAsync());
         GoTo(Home());
     }
