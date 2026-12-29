@@ -49,6 +49,13 @@ sealed class SettingsPage : Page
         Ui.Heading("Server"),
         Ui.Card(Ui.Column(4, Ui.Text(Model.Connection?.Server ?? ""), Ui.Small(Model.Online ? $"Connected. Version {Model.Server?.Version ?? "unknown"}" : "No connection"))),
         Ui.Confirm("Disconnect this device", "Really disconnect? You need a new code to connect again.", () => { Model.Disconnect(); Shell.GoHome(); }),
+        Ui.Heading("Colours"),
+        Ui.Even(8, new[] { (Colours.System, "System"), (Colours.Light, "Light"), (Colours.Dark, "Dark") }.Select(c => Ui.Choice(c.Item2, Model.Colours == c.Item1, () =>
+        {
+            Model.SetColours(c.Item1);
+            Shell.UseColours();
+            Redraw();
+        }))),
         Ui.Heading("App"),
         Ui.Card(Ui.Column(4, Ui.Text($"Version {Updates.CurrentText}"), _check is null ? null : Ui.Small(_check))),
         Ui.Secondary("Check for updates", async () =>

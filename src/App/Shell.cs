@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MealPlanning.App.Pages;
@@ -68,6 +69,7 @@ sealed class Shell : UserControl
         Model = model;
         _platform = platform;
         Background = Ui.Ground;
+        UseColours();
         _timer = new(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => _ = Model.RefreshAsync());
         GoTo(Home());
     }
@@ -130,6 +132,8 @@ sealed class Shell : UserControl
         _pages.Clear();
         Push(root);
     }
+
+    public void UseColours() => Application.Current!.RequestedThemeVariant = Model.Colours switch { Colours.Light => ThemeVariant.Light, Colours.Dark => ThemeVariant.Dark, _ => ThemeVariant.Default };
 
     public void GoHome() => GoTo(Home());
 
@@ -201,7 +205,7 @@ sealed class Shell : UserControl
         if (page.Bar() is { } bar)
         {
             bar.MaxWidth = 640;
-            Add(new Border { Background = Ui.White, BorderBrush = Ui.Line, BorderThickness = new(0, 1, 0, 0), Padding = new(16, 12), Child = bar }, Dock.Bottom);
+            Add(new Border { Background = Ui.Surface, BorderBrush = Ui.Line, BorderThickness = new(0, 1, 0, 0), Padding = new(16, 12), Child = bar }, Dock.Bottom);
         }
         (_scroll.Parent as Panel)?.Children.Remove(_scroll);
         frame.Children.Add(_scroll);
@@ -239,7 +243,7 @@ sealed class Shell : UserControl
             inside = row;
         }
         if (Wide && !page.FullWidth) inside.MaxWidth = 640;
-        return new Border { Background = Ui.White, BorderBrush = Ui.Line, BorderThickness = new(0, 0, 0, 1), Padding = new(4, 6), Child = inside };
+        return new Border { Background = Ui.Surface, BorderBrush = Ui.Line, BorderThickness = new(0, 0, 0, 1), Padding = new(4, 6), Child = inside };
     }
 
     IEnumerable<Control> Notices()
@@ -276,6 +280,6 @@ sealed class Shell : UserControl
             Tab("Shopping", Ui.ShoppingIcon, () => new ShoppingPage(), root is ShoppingPage),
             Tab("Settings", Ui.Gear, () => new SettingsPage(), root is SettingsPage),
         ];
-        return new Border { Background = Ui.White, BorderBrush = Ui.Line, BorderThickness = Wide ? new(0, 0, 0, 1) : new(0, 1, 0, 0), Padding = Wide ? new(16, 6) : default, Child = Wide ? Ui.Row(4, tabs) : Ui.Even(0, tabs) };
+        return new Border { Background = Ui.Surface, BorderBrush = Ui.Line, BorderThickness = Wide ? new(0, 0, 0, 1) : new(0, 1, 0, 0), Padding = Wide ? new(16, 6) : default, Child = Wide ? Ui.Row(4, tabs) : Ui.Even(0, tabs) };
     }
 }

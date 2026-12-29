@@ -138,6 +138,18 @@ jobs:
           echo "With the keyboard open:"
           texts
           adb shell dumpsys input_method | grep -m2 -E "mInputShown|mImeWindowVis" || true
+          # The app follows the phone's dark mode, also behind the bars at the top and bottom.
+          adb shell input keyevent 111
+          dark() { adb exec-out screencap > screen.raw; python3 -c "
+          import struct
+          d = open('screen.raw', 'rb').read(); w, h = struct.unpack('<II', d[:8]); start = len(d) - w * h * 4
+          px = {n: tuple(d[start + (y * w + 8) * 4:][:3]) for n, y in {'top': 8, 'title': 220, 'page': h // 2, 'bottom': h - 8}.items()}
+          print('$1', px); assert all((sum(p) < 200) == ('$1' == 'yes') for p in px.values())"; }
+          sleep 2; dark no
+          adb shell cmd uimode night yes; sleep 5
+          adb exec-out screencap -p > pictures/dark.png
+          dark yes
+          adb shell cmd uimode night no; sleep 5; dark no
           adb logcat -d > pictures/log.txt
           adb shell pidof $app || { grep -A40 "FATAL\|AndroidRuntime" pictures/log.txt; exit 1; }
           grep -q "Connect to your server" pictures/start.txt

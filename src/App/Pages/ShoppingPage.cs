@@ -70,8 +70,8 @@ sealed class ShoppingPage(Guid? dayId) : Page
         var color = line.Checked ? Ui.Muted : Ui.Ink;
         var box = new Border
         {
-            Width = 22, Height = 22, CornerRadius = new(5), BorderThickness = new(2), BorderBrush = line.Checked ? Ui.Blue : Ui.Muted, Background = line.Checked ? Ui.Blue : Brushes.Transparent,
-            Child = line.Checked ? new Viewbox { Child = Ui.Shape("M6,12.5 L10.5,17 L18,8", Ui.White) } : null, VerticalAlignment = VerticalAlignment.Center,
+            Width = 22, Height = 22, CornerRadius = new(5), BorderThickness = new(2), BorderBrush = line.Checked ? Ui.Accent : Ui.Muted, Background = line.Checked ? Ui.Accent : Brushes.Transparent,
+            Child = line.Checked ? new Viewbox { Child = Ui.Shape("M6,12.5 L10.5,17 L18,8", Ui.OnAccent) } : null, VerticalAlignment = VerticalAlignment.Center,
         };
         var name = Ui.Text(line.Name, color: color, weight: line.Checked ? FontWeight.Normal : FontWeight.SemiBold);
         if (line.Checked) name.TextDecorations = TextDecorations.Strikethrough;

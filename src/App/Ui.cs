@@ -12,8 +12,26 @@ namespace MealPlanning.App;
 /// <summary>The few building blocks every page is made of.</summary>
 static class Ui
 {
-    public static readonly IBrush Ink = Brush.Parse("#16202B"), Muted = Brush.Parse("#4A5866"), Ground = Brush.Parse("#EEF1F4"), Line = Brush.Parse("#CFD6DD"),
-        Blue = Brush.Parse("#1B4B82"), Tint = Brush.Parse("#DCE8F5"), White = Brushes.White, Warn = Brush.Parse("#FFE9C7"), WarnInk = Brush.Parse("#7A3E00");
+    public const string LightSurface = "#FFFFFF", DarkSurface = "#1B222B";
+    static readonly List<(SolidColorBrush Brush, Color Light, Color Dark)> Palette = [];
+
+    /// <summary>Text and lines, and what is behind them. Accent is for selected things, with OnAccent on top of it.</summary>
+    public static readonly IBrush Ink = Paint("#16202B", "#E1E7ED"), Muted = Paint("#4A5866", "#A3B0BD"), Ground = Paint("#EEF1F4", "#11161C"), Line = Paint("#CFD6DD", "#38434F"),
+        Surface = Paint(LightSurface, DarkSurface), Blue = Paint("#1B4B82", "#8DBBEC"), Tint = Paint("#DCE8F5", "#1D3248"), Accent = Paint("#1B4B82", "#22558F"), OnAccent = Paint("#FFFFFF", "#EDF3F9"),
+        Warn = Paint("#FFE9C7", "#46310F"), WarnInk = Paint("#7A3E00", "#FFCF8A");
+
+    static SolidColorBrush Paint(string light, string dark)
+    {
+        var b = new SolidColorBrush(Color.Parse(light));
+        Palette.Add((b, b.Color, Color.Parse(dark)));
+        return b;
+    }
+
+    /// <summary>Changes the colours of everything that is on the screen.</summary>
+    public static void UseDark(bool dark)
+    {
+        foreach (var (brush, l, d) in Palette) brush.Color = dark ? d : l;
+    }
 
     public static TextBlock Text(string text, double size = 15, IBrush? color = null, FontWeight weight = FontWeight.Normal) =>
         new() { Text = text, FontSize = size, Foreground = color ?? Ink, FontWeight = weight, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
@@ -53,12 +71,12 @@ static class Ui
     }
 
     public static Border Card(Control child, Thickness? padding = null) =>
-        new() { Background = White, CornerRadius = new(10), Padding = padding ?? new(14, 10), Child = child, ClipToBounds = true };
+        new() { Background = Surface, CornerRadius = new(10), Padding = padding ?? new(14, 10), Child = child, ClipToBounds = true };
 
     public static Border Warning(string text) =>
         new() { Background = Warn, CornerRadius = new(8), Padding = new(10, 8), Child = Text(text, 14, WarnInk, FontWeight.SemiBold) };
 
-    /// <summary>A list in one white card, with lines between its rows.</summary>
+    /// <summary>A list in one card, with lines between its rows.</summary>
     public static Border Rows(IEnumerable<Control> rows)
     {
         var list = new StackPanel();
@@ -91,11 +109,11 @@ static class Ui
         return b;
     }
 
-    public static Button Primary(string text, Action click) => Labelled(text, click, Blue, White, Blue);
-    public static Button Secondary(string text, Action click) => Labelled(text, click, White, Blue, Blue);
+    public static Button Primary(string text, Action click) => Labelled(text, click, Accent, OnAccent, Accent);
+    public static Button Secondary(string text, Action click) => Labelled(text, click, Surface, Blue, Blue);
     public static Button Choice(string text, bool on, Action click)
     {
-        var b = Labelled(text, click, on ? Blue : White, on ? White : Ink, on ? Blue : Line);
+        var b = Labelled(text, click, on ? Accent : Surface, on ? OnAccent : Ink, on ? Accent : Line);
         b.Padding = new(6, 9);
         AutomationProperties.SetName(b, on ? text + ", selected" : text);
         return b;
@@ -168,7 +186,7 @@ static class Ui
         var t = new TextBox
         {
             Text = value, PlaceholderText = example, PlaceholderForeground = Muted, FontSize = 16, MinHeight = multiline ? 140 : 44, Padding = new(12, 10), CornerRadius = new(10), AcceptsReturn = multiline,
-            TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap, Background = White, VerticalContentAlignment = multiline ? VerticalAlignment.Top : VerticalAlignment.Center,
+            TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap, Background = Surface, VerticalContentAlignment = multiline ? VerticalAlignment.Top : VerticalAlignment.Center,
         };
         AutomationProperties.SetName(t, label);
         return t;

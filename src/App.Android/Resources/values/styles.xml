@@ -2,10 +2,11 @@
 <resources>
   <color name="icon_background">#1B4B82</color>
   <color name="window_background">#EEF1F4</color>
+  <bool name="light_bars">true</bool>
   <style name="AppTheme" parent="@style/Theme.AppCompat.Light.NoActionBar">
     <item name="android:windowBackground">@color/window_background</item>
-    <!-- Dark icons at the top and bottom of the screen. -->
-    <item name="android:windowLightStatusBar">true</item>
-    <item name="android:windowLightNavigationBar">true</item>
+    <!-- Dark icons at the top and bottom of the screen, except at night. -->
+    <item name="android:windowLightStatusBar">@bool/light_bars</item>
+    <item name="android:windowLightNavigationBar">@bool/light_bars</item>
   </style>
 </resources>

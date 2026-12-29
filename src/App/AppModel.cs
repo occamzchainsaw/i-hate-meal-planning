@@ -9,8 +9,15 @@ namespace MealPlanning.App;
 
 public sealed record Connection(string Server, string Token);
 
+[JsonConverter(typeof(JsonStringEnumConverter<Colours>))]
+public enum Colours { System, Light, Dark }
+
+/// <summary>Kept on this device only.</summary>
+public sealed record DeviceSettings(Colours Colours);
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Connection))]
+[JsonSerializable(typeof(DeviceSettings))]
 [JsonSerializable(typeof(GitHubRelease))]
 sealed partial class AppJson : JsonSerializerContext;
 
@@ -35,10 +42,19 @@ public sealed class AppModel
         _server = Read("plan.json", CoreJson.Default.PlanState) ?? new();
         _pending = Read("pending.json", CoreJson.Default.ListShoppingMark) ?? [];
         if (Read("connection.json", AppJson.Default.Connection) is { } c) Use(c);
+        Colours = Read("settings.json", AppJson.Default.DeviceSettings)?.Colours ?? Colours.System;
         Rebuild();
     }
 
     public event Action? Changed;
+
+    public Colours Colours { get; private set; }
+
+    public void SetColours(Colours colours)
+    {
+        Colours = colours;
+        Write("settings.json", new(colours), AppJson.Default.DeviceSettings);
+    }
 
     /// <summary>The plan as the user sees it, with edits that are still waiting to be sent.</summary>
     public PlanState Plan { get; private set; } = new();

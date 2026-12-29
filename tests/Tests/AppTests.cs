@@ -332,6 +332,69 @@ public sealed class AppTests : IAsyncLifetime
     });
 
     [Fact]
+    public Task Dark_colours_apply_at_once_and_are_remembered() => Run(async () =>
+    {
+        static Avalonia.Media.Color Of(Avalonia.Media.IBrush? b) => ((Avalonia.Media.ISolidColorBrush)b!).Color;
+        static double Light(Avalonia.Media.Color c)
+        {
+            static double Part(byte v) => v / 255.0 <= 0.04045 ? v / 255.0 / 12.92 : Math.Pow((v / 255.0 + 0.055) / 1.055, 2.4);
+            return 0.2126 * Part(c.R) + 0.7152 * Part(c.G) + 0.0722 * Part(c.B);
+        }
+        static double Contrast(Avalonia.Media.IBrush a, Avalonia.Media.IBrush b)
+        {
+            var (x, y) = (Light(Of(a)), Light(Of(b)));
+            return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+        }
+        void Readable()
+        {
+            foreach (var back in new[] { Ui.Ground, Ui.Surface, Ui.Tint })
+                foreach (var text in new[] { Ui.Ink, Ui.Muted, Ui.Blue }) Assert.True(Contrast(text, back) >= 4.5, $"{text} on {back}");
+            Assert.True(Contrast(Ui.OnAccent, Ui.Accent) >= 4.5 && Contrast(Ui.WarnInk, Ui.Warn) >= 4.5);
+        }
+        Fill();
+        await Start();
+        Assert.True(Light(Of(_shell.Background)) > 0.8);
+        Readable();
+        await Click("Settings");
+        await Click("Dark");
+        Assert.True(Light(Of(_shell.Background)) < 0.05 && Light(Of(_window.Background)) < 0.05);
+        Readable();
+        await Picture("dark-settings");
+        _window.Close();
+        await Start();
+        Assert.True(Light(Of(_shell.Background)) < 0.05);
+        await Picture("dark-week");
+        // Every text stands out from the button it is on.
+        foreach (var b in All<Button>().Where(b => b.Background is Avalonia.Media.ISolidColorBrush { Color.A: 255 }))
+            foreach (var t in b.GetVisualDescendants().OfType<TextBlock>()) Assert.True(Contrast(t.Foreground!, b.Background!) >= 4.5, $"{t.Text}: {t.Foreground} on {b.Background}");
+        await Click($"Cook on {Day(Monday.AddDays(1))}");
+        await Picture("dark-cooking");
+        await Click("Back");
+        await Click("Recipes");
+        await Click(Curry.Name);
+        await Picture("dark-recipe");
+        await Click("Change recipe");
+        All<TextBox>().First().Focus();
+        await Picture("dark-edit-recipe");
+        await Click("Back");
+        await Click("Back");
+        await Click("Shopping");
+        await Click("Onion 1, to buy");
+        await Picture("dark-shopping");
+        Ui.Menu(Find("Change or remove Onion"), [("Never buy this", () => { }), ("Remove from list", () => { })]);
+        await Picture("dark-menu");
+        Ui.LastMenu!.Hide();
+        _window.Close();
+        await Start(1280);
+        await Picture("wide-dark");
+        await Click("Settings");
+        await Click("Light");
+        Assert.True(Light(Of(_shell.Background)) > 0.8);
+        await Click("System");
+        Assert.Equal(Colours.System, new AppModel(Path.Combine(_dir, "app")).Colours);
+    });
+
+    [Fact]
     public Task Marks_things_that_are_never_bought() => Run(async () =>
     {
         Fill();

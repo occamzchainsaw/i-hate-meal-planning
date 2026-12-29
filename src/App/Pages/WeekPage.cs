@@ -88,10 +88,10 @@ sealed class WeekPage : Page
 
     Control CookingCard(Cooking c, IReadOnlyList<Problem> problems)
     {
-        var card = Ui.Column(4, Ui.Fill(Ui.Text("Cook", 16, Ui.White, FontWeight.Bold), Ui.Text(Ui.Minutes(CookingPage.TotalMinutes(Plan, c)), 16, Ui.White, FontWeight.Bold)));
-        foreach (var i in c.Items) card.Children.Add(Ui.Fill(Ui.Text(i.Name, color: Ui.White), Ui.Text(Ui.Portions(i.Portions), color: Ui.White)));
+        var card = Ui.Column(4, Ui.Fill(Ui.Text("Cook", 16, Ui.OnAccent, FontWeight.Bold), Ui.Text(Ui.Minutes(CookingPage.TotalMinutes(Plan, c)), 16, Ui.OnAccent, FontWeight.Bold)));
+        foreach (var i in c.Items) card.Children.Add(Ui.Fill(Ui.Text(i.Name, color: Ui.OnAccent), Ui.Text(Ui.Portions(i.Portions), color: Ui.OnAccent)));
         foreach (var p in problems.Where(p => p.Kind == ProblemKind.Unassigned && c.Items.Any(i => i.Id == p.CookItemId))) card.Children.Add(Ui.Warning(p.Text));
-        return Ui.Plain(card, () => Open(new CookingPage(c)), $"Cook on {Ui.Day(c.Date)}", Ui.Blue);
+        return Ui.Plain(card, () => Open(new CookingPage(c)), $"Cook on {Ui.Day(c.Date)}", Ui.Accent);
     }
 
     Control MealRow(Meal m, IReadOnlyList<Problem> problems)
@@ -171,8 +171,8 @@ sealed class WeekPage : Page
         {
             var on = i.Id == _selected;
             var warn = problems.Any(p => p.Kind == ProblemKind.Unassigned && p.CookItemId == i.Id);
-            var color = on ? Ui.White : warn ? Ui.WarnInk : Ui.Blue;
-            var b = Compact(Ui.Plain(Ui.Fill(Ui.Text(i.Name, 14, color), Ui.Text(i.Portions.ToString(), 14, color, FontWeight.Bold)), () => { _selected = on ? null : i.Id; Redraw(); }, $"{i.Name}, {Ui.Portions(i.Portions)}", on ? Ui.Blue : warn ? Ui.Warn : Ui.White));
+            var color = on ? Ui.OnAccent : warn ? Ui.WarnInk : Ui.Blue;
+            var b = Compact(Ui.Plain(Ui.Fill(Ui.Text(i.Name, 14, color), Ui.Text(i.Portions.ToString(), 14, color, FontWeight.Bold)), () => { _selected = on ? null : i.Id; Redraw(); }, $"{i.Name}, {Ui.Portions(i.Portions)}", on ? Ui.Accent : warn ? Ui.Warn : Ui.Surface));
             b.BorderBrush = warn && !on ? Ui.WarnInk : Ui.Blue;
             b.BorderThickness = new(2);
             cell.Children.Add(b);
@@ -200,12 +200,12 @@ sealed class WeekPage : Page
         var text = Ui.Column(2, meal is null ? Ui.Small("Add") : Ui.Text(Describe(meal), 14, weight: on ? FontWeight.SemiBold : FontWeight.Normal));
         text.VerticalAlignment = VerticalAlignment.Top;
         foreach (var p in problems.Where(p => meal is not null && p.MealId == meal.Id)) text.Children.Add(Ui.Text(p.Text, 13, Ui.WarnInk, FontWeight.SemiBold));
-        var b = Compact(Ui.Plain(text, () => Open(new MealPage(day, slot)), $"{slot} on {Ui.Day(day)}: {(meal is null ? "add" : Describe(meal))}", on ? Ui.Tint : meal is null ? Brushes.Transparent : Ui.White));
+        var b = Compact(Ui.Plain(text, () => Open(new MealPage(day, slot)), $"{slot} on {Ui.Day(day)}: {(meal is null ? "add" : Describe(meal))}", on ? Ui.Tint : meal is null ? Brushes.Transparent : Ui.Surface));
         b.MinHeight = 64;
         b.VerticalAlignment = VerticalAlignment.Stretch;
         b.VerticalContentAlignment = VerticalAlignment.Top;
         b.BorderThickness = new(2);
-        b.BorderBrush = on ? Ui.Blue : meal is null ? Ui.Line : Ui.White;
+        b.BorderBrush = on ? Ui.Blue : meal is null ? Ui.Line : Ui.Surface;
         return b;
     }
 }

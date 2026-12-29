@@ -23,8 +23,16 @@ public sealed class App : Application
         // The app is in English, so its dates and numbers are too.
         CultureInfo.CurrentCulture = CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         Name = Name_;
-        RequestedThemeVariant = ThemeVariant.Light;
         Styles.Add(new FluentTheme());
+        // Behind the app, which on a phone includes the bars at the top and bottom of the screen.
+        foreach (var (variant, surface) in new[] { (ThemeVariant.Light, Ui.LightSurface), (ThemeVariant.Dark, Ui.DarkSurface) })
+        {
+            var brush = SolidColorBrush.Parse(surface); // The phone's bars only take this kind of brush.
+            Resources.ThemeDictionaries[variant] = new ResourceDictionary { ["SystemRegionBrush"] = brush, ["SystemControlBackgroundAltHighBrush"] = brush, ["TextControlBackgroundPointerOver"] = brush, ["TextControlBackgroundFocused"] = brush };
+        }
+        void Repaint() => Ui.UseDark(ActualThemeVariant == ThemeVariant.Dark);
+        ActualThemeVariantChanged += (_, _) => Repaint();
+        Repaint();
         Styles.Add(new Style(x => x.OfType<Button>().Class(":disabled")) { Setters = { new Setter(Visual.OpacityProperty, 0.45) } });
         // Buttons with their own colour keep it when pointed at, and only get a little paler.
         foreach (var state in new[] { ":pointerover", ":pressed", ":disabled" })
