@@ -86,6 +86,41 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: release-android, path: apk, if-no-files-found: error }
 
+  # Starts the app on an emulated phone. The picture shows what it looked like.
+  android-start:
+    needs: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: release-android }
+      - name: Start an Android emulator
+        run: |
+          sudo chmod 666 /dev/kvm
+          export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools
+          (yes || true) | sdkmanager --install emulator platform-tools "system-images;android-35;google_apis;x86_64" > /dev/null
+          echo no | avdmanager create avd -n phone -k "system-images;android-35;google_apis;x86_64" -d pixel_6
+          (emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &)
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+      - name: Install and open the app
+        run: |
+          export PATH=$PATH:$ANDROID_HOME/platform-tools
+          app=com.occamzchainsaw.ihatemealplanning
+          adb install IHateMealPlanning.apk
+          adb logcat -c
+          adb shell monkey -p $app -c android.intent.category.LAUNCHER 1
+          sleep 25
+          mkdir pictures
+          adb exec-out screencap -p > pictures/start.png
+          # The first text box, to see whether the keyboard leaves room for the page.
+          adb shell input tap 540 420
+          sleep 5
+          adb exec-out screencap -p > pictures/keyboard.png
+          adb logcat -d > pictures/log.txt
+          adb shell pidof $app || { grep -A40 "FATAL\|AndroidRuntime" pictures/log.txt; exit 1; }
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: android-pictures, path: pictures }
+
   server:
     needs: test
     runs-on: ubuntu-latest
@@ -113,13 +148,13 @@ jobs:
   # Last and in one step, so the apps never see half a release.
   release:
     if: github.ref_type == 'tag'
-    needs: [desktop, android, server]
+    needs: [desktop, android-start, server]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
-        with: { path: files, merge-multiple: true }
+        with: { path: files, pattern: "release-*", merge-multiple: true }
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#v}" --generate-notes
