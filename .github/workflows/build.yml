@@ -169,7 +169,7 @@ jobs:
           docker login ghcr.io -u ${{ github.actor }} --password-stdin <<< "$TOKEN"
           docker push --all-tags $IMAGE
 
-  # Last and in one step, so the apps never see half a release.
+  # Last, when everything has been built.
   release:
     if: github.ref_type == 'tag'
     needs: [desktop, android-start, server]
@@ -181,4 +181,11 @@ jobs:
         with: { path: files, pattern: "release-*", merge-multiple: true }
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#v}" --generate-notes
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A tag made on GitHub's website already comes with a release.
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --title "${GITHUB_REF_NAME#v}" --generate-notes
+          # The desktop apps look for updates in the releases.*.json files, so those go last.
+          mkdir last && mv files/releases.*.json last/
+          gh release upload "$GITHUB_REF_NAME" files/* --clobber
+          gh release upload "$GITHUB_REF_NAME" last/* --clobber

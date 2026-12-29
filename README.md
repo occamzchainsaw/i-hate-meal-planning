@@ -54,7 +54,7 @@ docker compose exec server dotnet MealPlanning.Server.dll claude-token
 
 ## Releases
 
-Pushing a tag such as `v0.2.0` builds everything and publishes the release. The Android app is signed with the key in the repository secrets `ANDROID_KEYSTORE` (the keystore as base64, with the key under the alias `app`) and `ANDROID_KEYSTORE_PASSWORD`. Keep a copy of the keystore: Android refuses updates signed with another key.
+A new tag such as `v0.2.0` builds everything and adds the files to the release. The tag can be pushed, or made on the [new release page](https://github.com/occamzchainsaw/i-hate-meal-planning/releases/new). The Android app is signed with the key in the repository secrets `ANDROID_KEYSTORE` (the keystore as base64, with the key under the alias `app`) and `ANDROID_KEYSTORE_PASSWORD`. Keep a copy of the keystore: Android refuses updates signed with another key.
 
 ## Code
 
