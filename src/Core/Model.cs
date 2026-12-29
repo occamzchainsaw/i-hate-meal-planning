@@ -13,12 +13,12 @@ public sealed record Recipe
     public required Guid Id { get; init; }
     public required string Name { get; init; }
     /// <summary>How many portions the ingredient amounts make.</summary>
-    public int Portions { get; init; } = 1;
+    public int Portions { get; set; } = 1;
     public int? Minutes { get; init; }
     public int? KcalPerPortion { get; init; }
-    public IReadOnlyList<Ingredient> Ingredients { get; init; } = [];
-    public IReadOnlyList<string> Steps { get; init; } = [];
-    public string Notes { get; init; } = "";
+    public IReadOnlyList<Ingredient> Ingredients { get; set; } = [];
+    public IReadOnlyList<string> Steps { get; set; } = [];
+    public string Notes { get; set; } = "";
     /// <summary>Removed from the recipe list, but still readable from plans that use it.</summary>
     public bool Archived { get; init; }
 }
@@ -29,10 +29,10 @@ public sealed record CookItem
     public required Guid Id { get; init; }
     public Guid? RecipeId { get; init; }
     public required string Name { get; init; }
-    public int Portions { get; init; } = 1;
+    public int Portions { get; set; } = 1;
     /// <summary>For plain items only: what one portion takes, for the shopping list.</summary>
     public decimal? AmountPerPortion { get; init; }
-    public string Unit { get; init; } = "";
+    public string Unit { get; set; } = "";
 }
 
 public sealed record Cooking
@@ -40,9 +40,9 @@ public sealed record Cooking
     public required Guid Id { get; init; }
     public required DateOnly Date { get; init; }
     /// <summary>The first meal of that day the food is ready for.</summary>
-    public MealSlot ReadyBy { get; init; } = MealSlot.Dinner;
+    public MealSlot ReadyBy { get; set; } = MealSlot.Dinner;
     public int? Minutes { get; init; }
-    public IReadOnlyList<CookItem> Items { get; init; } = [];
+    public IReadOnlyList<CookItem> Items { get; set; } = [];
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PartKind>))]
@@ -65,9 +65,9 @@ public sealed record MealPart
     public required string Name { get; init; }
     public Guid? CookItemId { get; init; }
     public Guid? RecipeId { get; init; }
-    public int Portions { get; init; } = 1;
+    public int Portions { get; set; } = 1;
     public decimal? Amount { get; init; }
-    public string Unit { get; init; } = "";
+    public string Unit { get; set; } = "";
 }
 
 public sealed record Meal
@@ -75,7 +75,7 @@ public sealed record Meal
     public required Guid Id { get; init; }
     public required DateOnly Date { get; init; }
     public required MealSlot Slot { get; init; }
-    public IReadOnlyList<MealPart> Parts { get; init; } = [];
+    public IReadOnlyList<MealPart> Parts { get; set; } = [];
 }
 
 public sealed record ShoppingDay(Guid Id, DateOnly Date);
@@ -98,11 +98,11 @@ public sealed record ShoppingMark
 public sealed record PlanState
 {
     public long Revision { get; init; }
-    public IReadOnlyList<Recipe> Recipes { get; init; } = [];
-    public IReadOnlyList<Cooking> Cookings { get; init; } = [];
-    public IReadOnlyList<Meal> Meals { get; init; } = [];
-    public IReadOnlyList<ShoppingDay> ShoppingDays { get; init; } = [];
-    public IReadOnlyList<ShoppingMark> Marks { get; init; } = [];
+    public IReadOnlyList<Recipe> Recipes { get; set; } = [];
+    public IReadOnlyList<Cooking> Cookings { get; set; } = [];
+    public IReadOnlyList<Meal> Meals { get; set; } = [];
+    public IReadOnlyList<ShoppingDay> ShoppingDays { get; set; } = [];
+    public IReadOnlyList<ShoppingMark> Marks { get; set; } = [];
 
     public Recipe? Recipe(Guid? id) => id is null ? null : Recipes.FirstOrDefault(r => r.Id == id);
 }
@@ -112,13 +112,13 @@ public sealed record ChangeSet
 {
     /// <summary>The revision the changes were made on. The server refuses them if the plan has changed since.</summary>
     public long? BaseRevision { get; init; }
-    public IReadOnlyList<Recipe> Recipes { get; init; } = [];
-    public IReadOnlyList<Cooking> Cookings { get; init; } = [];
-    public IReadOnlyList<Meal> Meals { get; init; } = [];
-    public IReadOnlyList<ShoppingDay> ShoppingDays { get; init; } = [];
-    public IReadOnlyList<Guid> DeleteCookings { get; init; } = [];
-    public IReadOnlyList<Guid> DeleteMeals { get; init; } = [];
-    public IReadOnlyList<Guid> DeleteShoppingDays { get; init; } = [];
+    public IReadOnlyList<Recipe> Recipes { get; set; } = [];
+    public IReadOnlyList<Cooking> Cookings { get; set; } = [];
+    public IReadOnlyList<Meal> Meals { get; set; } = [];
+    public IReadOnlyList<ShoppingDay> ShoppingDays { get; set; } = [];
+    public IReadOnlyList<Guid> DeleteCookings { get; set; } = [];
+    public IReadOnlyList<Guid> DeleteMeals { get; set; } = [];
+    public IReadOnlyList<Guid> DeleteShoppingDays { get; set; } = [];
 }
 
 public sealed record ServerInfo(string Version, int ApiVersion);

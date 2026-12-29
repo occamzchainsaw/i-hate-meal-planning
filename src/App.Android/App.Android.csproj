@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>27</SupportedOSPlatformVersion>
+    <RootNamespace>MealPlanning.Droid</RootNamespace>
+    <AssemblyName>MealPlanning.Droid</AssemblyName>
+    <ApplicationId>com.occamzchainsaw.ihatemealplanning</ApplicationId>
+    <ApplicationTitle>I hate meal planning</ApplicationTitle>
+    <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
+    <!-- Android only installs an update with a higher number: 1.2.3 becomes 10203. -->
+    <ApplicationVersion>$([MSBuild]::Add($([MSBuild]::Multiply($(Version.Split('.')[0]), 10000)), $([MSBuild]::Add($([MSBuild]::Multiply($(Version.Split('.')[1]), 100)), $(Version.Split('.')[2])))))</ApplicationVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+    <!-- The same network code as on the computer, so errors look the same everywhere. -->
+    <UseNativeHttpHandler>false</UseNativeHttpHandler>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Android" Version="$(AvaloniaVersion)" />
+    <ProjectReference Include="../App/App.csproj" />
+  </ItemGroup>
+</Project>

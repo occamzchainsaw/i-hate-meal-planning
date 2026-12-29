@@ -1,0 +1,399 @@
+using System.Net;
+using System.Net.Sockets;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using MealPlanning.App;
+using MealPlanning.Core;
+using MealPlanning.Server;
+using Microsoft.AspNetCore.Builder;
+
+namespace MealPlanning.Tests;
+
+/// <summary>Uses the real app, in a window that is not shown, against the real server. SCREENSHOTS=folder saves a picture of every screen.</summary>
+public sealed class AppTests : IAsyncLifetime
+{
+    static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.StartNew(typeof(Setup));
+
+    public static class Setup
+    {
+        public static AppBuilder BuildAvaloniaApp() =>
+            AppBuilder.Configure<App.App>().UseSkia().UseHeadless(new() { UseHeadlessDrawing = false }).WithInterFont();
+    }
+
+    sealed class NoUpdates : IPlatform
+    {
+        public string DataDir => "";
+        public string? Newer;
+        public Task<string?> CheckForUpdateAsync() => Task.FromResult(Newer);
+        public Task InstallUpdateAsync(Action<int> progress) => Task.CompletedTask;
+    }
+
+    /// <summary>Lets a test pull the plug.</summary>
+    sealed class Network() : DelegatingHandler(new SocketsHttpHandler())
+    {
+        public bool Down;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken c) =>
+            Down ? throw new HttpRequestException("down") : base.SendAsync(r, c);
+    }
+
+    readonly string _dir = Directory.CreateTempSubdirectory("meal-planning-").FullName;
+    readonly Network _network = new();
+    readonly NoUpdates _platform = new();
+    Store _store = null!;
+    WebApplication _server = null!;
+    string _address = "";
+    AppModel _model = null!;
+    Shell _shell = null!;
+    Window _window = null!;
+
+    /// <summary>In every test it is the Monday of this week.</summary>
+    static readonly DateOnly Monday = new(2030, 1, 7);
+    static string Day(DateOnly d) => d.ToString("ddd d MMM", System.Globalization.CultureInfo.InvariantCulture);
+
+    public async Task InitializeAsync()
+    {
+        int Port()
+        {
+            using var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            return ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+        _store = new Store(Path.Combine(_dir, "server"));
+        var port = Port();
+        _address = $"http://127.0.0.1:{port}";
+        _server = PlanServer.Build([], _store, port, Port());
+        await _server.StartAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await _server.DisposeAsync();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        Directory.Delete(_dir, true);
+    }
+
+    // Using the app
+
+    static Task Run(Func<Task> test) => Session.Dispatch(async () => { await test(); return 0; }, CancellationToken.None);
+
+    async Task Start(double width = 412, bool connect = true)
+    {
+        MealPlanning.App.Page.Clock = () => Monday;
+        _model = new AppModel(Path.Combine(_dir, "app"), _network);
+        if (connect && _model.Connection is null) Assert.Null(await _model.ConnectAsync(_address, _store.NewPairingCode(DateTimeOffset.UtcNow)));
+        _shell = new Shell(_model, _platform);
+        _window = new Window { Width = width, Height = width > 900 ? 860 : 900, Content = _shell };
+        _window.Show();
+        await Settle();
+    }
+
+    static async Task Settle()
+    {
+        for (var i = 0; i < 3; i++) { Dispatcher.UIThread.RunJobs(); await Task.Delay(5); }
+    }
+
+    static async Task Until(Func<bool> done)
+    {
+        for (var i = 0; i < 400 && !done(); i++) await Settle();
+        Assert.True(done());
+        await Settle();
+    }
+
+    IEnumerable<T> All<T>() where T : Control => _window.GetVisualDescendants().OfType<T>().Where(c => c.IsEffectivelyVisible);
+    static string NameOf(Button b) => AutomationProperties.GetName(b) ?? string.Join(" ", b.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text));
+    Button Find(string name) => All<Button>().FirstOrDefault(b => NameOf(b) == name) ?? throw new Xunit.Sdk.XunitException($"No button '{name}'. There are: {string.Join(" | ", All<Button>().Select(NameOf))}");
+    bool Sees(string text) => All<TextBlock>().Any(t => t.Text?.Contains(text) ?? false);
+
+    async Task Click(string name)
+    {
+        var b = Find(name);
+        Assert.True(b.IsEffectivelyEnabled, $"'{name}' is disabled");
+        b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Settle();
+    }
+
+    async Task ClickAndSave(string name)
+    {
+        var before = _model.Plan.Revision;
+        await Click(name);
+        await Until(() => _model.Plan.Revision != before || _model.Message is not null);
+        Assert.Null(_model.Message);
+    }
+
+    async Task Pick(string button, string item)
+    {
+        await Click(button);
+        var menu = Ui.LastMenu!.Items.OfType<MenuItem>().FirstOrDefault(m => (string?)m.Header == item);
+        Assert.True(menu is not null, $"No menu item '{item}'");
+        Ui.LastMenu.Hide();
+        menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Settle();
+    }
+
+    async Task Type(string box, string text)
+    {
+        var t = All<TextBox>().First(x => AutomationProperties.GetName(x) == box);
+        t.Text = text;
+        await Settle();
+    }
+
+    async Task Picture(string name)
+    {
+        await Settle();
+        if (Environment.GetEnvironmentVariable("SCREENSHOTS") is not { Length: > 0 } dir) return;
+        Directory.CreateDirectory(dir);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        _window.CaptureRenderedFrame()!.Save(Path.Combine(dir, name + ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+    }
+
+    // A realistic week
+
+    static readonly Recipe Curry = new()
+    {
+        Id = Guid.NewGuid(), Name = "Chicken curry with spinach", Portions = 3, Minutes = 45, KcalPerPortion = 520,
+        Ingredients = [new("Chicken breast", 450, "g"), new("Onion", 1), new("Coconut milk", 400, "ml"), new("Spinach", 200, "g"), new("Curry paste", 2, "tbsp"), new("Salt")],
+        Steps = ["Cut the onion and fry it for 5 minutes.", "Add the chicken and the curry paste. Fry until the chicken is no longer pink.", "Add the coconut milk and cook for 20 minutes. Stir in the spinach at the end."],
+    };
+    static readonly Recipe Soup = new() { Id = Guid.NewGuid(), Name = "Tomato soup", Portions = 4, Minutes = 35, Ingredients = [new("Tomato", 1000, "g"), new("Onion", 2), new("Vegetable stock", 750, "ml")] };
+    static readonly Recipe Wraps = new() { Id = Guid.NewGuid(), Name = "Hummus wraps", Portions = 1, Minutes = 10, Ingredients = [new("Tortilla", 2), new("Hummus", 60, "g")] };
+
+    void Fill()
+    {
+        MealPart Eat(CookItem i) => new() { Kind = PartKind.Cooked, Name = i.Name, CookItemId = i.Id, RecipeId = i.RecipeId };
+        MealPart Bread() => new() { Kind = PartKind.Item, Name = "Bread", Amount = 80, Unit = "g" };
+        Meal On(int day, MealSlot slot, params MealPart[] parts) => new() { Id = Guid.NewGuid(), Date = Monday.AddDays(day), Slot = slot, Parts = parts };
+        CookItem curry = new() { Id = Guid.NewGuid(), RecipeId = Curry.Id, Name = Curry.Name, Portions = 3 }, rice = new() { Id = Guid.NewGuid(), Name = "Rice", Portions = 3, AmountPerPortion = 60, Unit = "g" },
+            soup = new() { Id = Guid.NewGuid(), RecipeId = Soup.Id, Name = Soup.Name, Portions = 4 };
+        _store.Apply(new ChangeSet
+        {
+            Recipes = [Curry, Soup, Wraps],
+            Cookings = [new() { Id = Guid.NewGuid(), Date = Monday.AddDays(1), Items = [curry, rice] }, new() { Id = Guid.NewGuid(), Date = Monday.AddDays(4), ReadyBy = MealSlot.Lunch, Items = [soup] }],
+            ShoppingDays = [new(Guid.NewGuid(), Monday), new(Guid.NewGuid(), Monday.AddDays(4))],
+            Meals =
+            [
+                On(0, MealSlot.Lunch, new MealPart { Kind = PartKind.Quick, Name = Wraps.Name, RecipeId = Wraps.Id }), On(0, MealSlot.Dinner, new MealPart { Kind = PartKind.Text, Name = "Eating out" }),
+                On(1, MealSlot.Dinner, Eat(curry), Eat(rice)), On(2, MealSlot.Dinner, Eat(curry), Eat(rice)), On(3, MealSlot.Lunch, Eat(curry), Eat(rice)),
+                On(4, MealSlot.Lunch, Eat(soup), Bread()), On(5, MealSlot.Lunch, Eat(soup), Bread()), On(6, MealSlot.Lunch, Eat(soup)),
+            ],
+        });
+    }
+
+    [Fact]
+    public Task Connects_with_a_code() => Run(async () =>
+    {
+        await Start(connect: false);
+        await Picture("connect");
+        await Type("Address of the server", _address);
+        await Type("Code", "nope");
+        await Click("Connect");
+        await Until(() => Sees("wrong or has expired"));
+        var code = _store.NewPairingCode(DateTimeOffset.UtcNow);
+        await Type("Code", $" {code[..4].ToLowerInvariant()}-{code[4..]}");
+        await Click("Connect");
+        await Until(() => _model.Connection is not null && Sees("No meals planned"));
+    });
+
+    [Fact]
+    public Task Every_screen_opens() => Run(async () =>
+    {
+        Fill();
+        await Start();
+        await Click("Next week");
+        Assert.True(Sees("14 Jan to 20 Jan"));
+        await Click("14 Jan to 20 Jan. Go to this week");
+        Assert.True(Sees("7 Jan to 13 Jan"));
+        await Picture("week");
+        Assert.True(Sees("1 portion without a meal"));
+        await Click($"Cook on {Day(Monday.AddDays(1))}");
+        await Picture("cooking");
+        await Click($"Open the recipe for {Curry.Name}");
+        await Picture("recipe-from-plan");
+        Assert.True(Sees("450 g"));
+        await Click("Single portion");
+        Assert.True(Sees("150 g") && Sees("⅓"));
+        await Click("Back");
+        await Click("Move to another day");
+        await Click("Thu 10");
+        await Picture("move");
+        await Click("Cancel");
+        await Click($"Choose meals for {Curry.Name}");
+        await Picture("choose-meals");
+        await Click("Back");
+        await Click("Add something without a recipe");
+        await Picture("add-plain");
+        await Click("Back");
+        await Click("Back");
+        await Click($"Lunch on {Day(Monday.AddDays(4))}: Tomato soup, 80 g Bread");
+        await Picture("meal");
+        await Click("Back");
+        await Click("Recipes");
+        await Picture("recipes");
+        await Click("Tomato soup");
+        Assert.True(Sees("250 g"));
+        await Click("4");
+        Assert.True(Sees("1 kg"));
+        await Picture("recipe");
+        await Click("Change recipe");
+        await Picture("edit-recipe");
+        await Click("Back");
+        await Click("Back");
+        await Click("Shopping");
+        await Picture("shopping");
+        await Click("Settings");
+        await Picture("settings");
+    });
+
+    [Fact]
+    public Task Wide_window_shows_a_grid_and_highlights_the_meals_of_what_is_clicked() => Run(async () =>
+    {
+        Fill();
+        await Start(1360);
+        await Picture("wide");
+        await Click($"{Curry.Name}, 3 portions");
+        Assert.True(Sees("For Tue dinner, Wed dinner, Thu lunch."));
+        await Picture("wide-selected");
+        await Click("Open cooking");
+        await Picture("wide-cooking");
+        await Click("Shopping");
+        await Picture("wide-shopping");
+    });
+
+    [Fact]
+    public Task Plans_a_week_by_hand() => Run(async () =>
+    {
+        _store.Apply(new ChangeSet { Recipes = [Curry, Wraps] });
+        await Start();
+        var day = Day(Monday.AddDays(1));
+        await Pick($"Add to {day}", "Cooking");
+        await Click("Add a recipe");
+        await ClickAndSave(Curry.Name);
+        Assert.True(Sees("3 portions without a meal"));
+        await ClickAndSave($"Fewer portions of {Curry.Name}");
+        await Click($"Choose meals for {Curry.Name}");
+        await ClickAndSave("Dinner");
+        await Click("Back");
+        Assert.True(Sees("1 portion without a meal"));
+        await ClickAndSave("Lunch");
+        await Click("Back");
+
+        await Pick($"Add to {Day(Monday.AddDays(2))}", "Dinner");
+        await ClickAndSave($"Add {Curry.Name}");
+        await Click("Item with an amount");
+        await Type("Name", "Bread");
+        await Type("Amount", "80 g");
+        await ClickAndSave("Add");
+        await Click("Quick recipe");
+        await ClickAndSave(Wraps.Name);
+        await ClickAndSave($"More portions of {Wraps.Name}");
+        await ClickAndSave("Remove Bread");
+        await Click("Back");
+        await Pick($"Add to {Day(Monday)}", "Shopping");
+        await Until(() => _store.State.ShoppingDays.Count == 1);
+
+        var s = _store.State;
+        Assert.Equal(2, s.Cookings.Single().Items.Single().Portions);
+        Assert.Equal(MealSlot.Lunch, s.Cookings.Single().ReadyBy);
+        Assert.Equal([Curry.Name], s.Meals.Single(m => m.Date == Monday.AddDays(1)).Parts.Select(p => p.Name));
+        Assert.Equal([(Curry.Name, 1), (Wraps.Name, 2)], s.Meals.Single(m => m.Date == Monday.AddDays(2)).Parts.Select(p => (p.Name, p.Portions)));
+        Assert.Empty(PlanCheck.Problems(s));
+    });
+
+    [Fact]
+    public Task Shopping_works_offline_and_is_sent_later() => Run(async () =>
+    {
+        Fill();
+        await Start();
+        await Click("Shopping");
+        _network.Down = true;
+        await Click("Chicken breast 450 g, to buy");
+        await Until(() => !_model.Online);
+        await Type("Add an item", "Kitchen roll");
+        await Click("Add");
+        Assert.True(Sees("Kitchen roll") && Sees("will be sent later"));
+        await Picture("shopping-offline");
+        Assert.Empty(_store.State.Marks);
+
+        // The edits survive closing the app, and plan changes are refused.
+        _window.Close();
+        await Start();
+        await Click("Shopping");
+        Find("Chicken breast 450 g, in the basket");
+        Assert.False(await _model.ChangeAsync(s => new() { DeleteMeals = [s.Meals[0].Id] }));
+
+        _network.Down = false;
+        await _model.RefreshAsync();
+        await Until(() => _model.Waiting == 0);
+        Assert.Equal(2, _store.State.Marks.Count);
+    });
+
+    [Fact]
+    public Task Saves_a_recipe_and_keeps_typing_when_the_plan_changes() => Run(async () =>
+    {
+        await Start();
+        await Click("Recipes");
+        await Click("New recipe");
+        await Type("Name", "Lentil stew");
+        await Type("Ingredients", "250 g red lentils\n1 1/2 onions\n2 tbsp oil\nsalt");
+        Fill();
+        await _model.RefreshAsync();
+        await Settle();
+        await Type("Portions", "many");
+        await Click("Save");
+        Assert.True(Sees("whole number"));
+        await Type("Portions", "4");
+        await ClickAndSave("Save");
+        var r = _store.State.Recipes.Single(x => x.Name == "Lentil stew");
+        Assert.Equal([new("red lentils", 250, "g"), new("onions", 1.5m), new("oil", 2, "tbsp"), new("salt")], r.Ingredients);
+        Assert.True(Sees("Lentil stew") && Sees("Tomato soup"));
+    });
+
+    [Fact]
+    public Task Repeats_a_change_when_someone_else_was_first() => Run(async () =>
+    {
+        Fill();
+        await Start();
+        _store.Apply(new ChangeSet { ShoppingDays = [new(Guid.NewGuid(), Monday.AddDays(6))] });
+        await Click("Recipes");
+        Assert.True(await _model.ChangeAsync(s => new() { DeleteMeals = [s.Meals[0].Id] }));
+        Assert.Equal((3, 7), (_store.State.ShoppingDays.Count, _store.State.Meals.Count));
+    });
+
+    [Fact]
+    public Task Says_when_a_new_version_is_out() => Run(async () =>
+    {
+        await Start();
+        _platform.Newer = "9.0.0";
+        await _shell.CheckForUpdateAsync();
+        await Settle();
+        Assert.True(Sees("Version 9.0.0 is available"));
+        Find("Install the update");
+        await Picture("update");
+    });
+
+    [Theory]
+    [InlineData("v1.2.0", "1.1.9.0", true)]
+    [InlineData("v1.2.0", "1.2.0.0", false)]
+    [InlineData("1.10.0", "1.9.0.0", true)]
+    [InlineData("nonsense", "1.0.0.0", false)]
+    public void Compares_versions(string tag, string current, bool newer) => Assert.Equal(newer, Updates.IsNewer(tag, Version.Parse(current)));
+
+    [Theory]
+    [InlineData("450 g chicken", "chicken", 450.0, "g")]
+    [InlineData("1,5 kg potatoes", "potatoes", 1.5, "kg")]
+    [InlineData("400ml coconut milk", "coconut milk", 400.0, "ml")]
+    [InlineData("½ onion", "onion", 0.5, "")]
+    [InlineData("2½ red peppers", "red peppers", 2.5, "")]
+    [InlineData("1 1/2 cups", "cups", 1.5, "")]
+    [InlineData("salt", "salt", null, "")]
+    public void Reads_an_ingredient_line(string line, string name, double? amount, string unit)
+    {
+        var i = IngredientLine.Parse(line)!;
+        Assert.Equal((name, (decimal?)amount, unit), (i.Name, i.Amount, i.Unit));
+        Assert.Equal(i, IngredientLine.Parse(IngredientLine.Format(i)));
+    }
+}

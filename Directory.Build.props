@@ -5,5 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Version>0.1.0</Version>
+    <AvaloniaVersion>12.2.2</AvaloniaVersion>
+    <!-- The release workflow installs the vpk tool in this version too. -->
+    <VelopackVersion>1.2.161</VelopackVersion>
   </PropertyGroup>
 </Project>

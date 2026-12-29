@@ -32,6 +32,7 @@ namespace MealPlanning.Server
         {
             var builder = WebApplication.CreateSlimBuilder(args);
             builder.WebHost.ConfigureKestrel(k => { k.ListenAnyIP(appPort); k.ListenAnyIP(claudePort); });
+            builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning).AddFilter("ModelContextProtocol", LogLevel.Warning);
             builder.Services.AddSingleton(store);
             builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, CoreJson.Default));
             builder.Services.AddMcpServer(o => o.ServerInstructions = McpTools.Instructions).WithHttpTransport().WithTools<McpTools>();

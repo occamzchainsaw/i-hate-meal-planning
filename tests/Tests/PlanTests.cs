@@ -7,6 +7,20 @@ public class PlanTests
 {
     static PlanState With(PlanState s, Cooking c) => s with { Cookings = [c] };
 
+    /// <summary>An older app, server or saved plan leaves out what it does not know. That must read as empty, not null.</summary>
+    [Fact]
+    public void Missing_fields_read_as_empty()
+    {
+        PlanChanges.Apply(new(), System.Text.Json.JsonSerializer.Deserialize("""{"meals":[{"id":"11111111-1111-1111-1111-111111111111","date":"2030-01-01","slot":"Lunch","parts":[{"kind":"Text","name":"x"}]}]}""", CoreJson.Default.ChangeSet)!);
+        foreach (var type in new[] { typeof(PlanState), typeof(ChangeSet), typeof(Recipe), typeof(Cooking), typeof(CookItem), typeof(Meal), typeof(MealPart), typeof(ShoppingMark) })
+        {
+            var made = System.Text.Json.JsonSerializer.Deserialize("""{"id":"11111111-1111-1111-1111-111111111111","name":"x","key":"x","kind":"Text","date":"2030-01-01","slot":"Lunch","shoppingDayId":"11111111-1111-1111-1111-111111111111"}""", CoreJson.Default.GetTypeInfo(type)!)!;
+            var nullable = new System.Reflection.NullabilityInfoContext();
+            foreach (var p in type.GetProperties().Where(p => p.GetIndexParameters().Length == 0 && nullable.Create(p).ReadState == System.Reflection.NullabilityState.NotNull))
+                Assert.True(p.GetValue(made) is not null, $"{type.Name}.{p.Name}");
+        }
+    }
+
     [Fact]
     public void A_plan_where_everything_fits_has_no_problems() => Assert.Empty(PlanCheck.Problems(Plan()));
 

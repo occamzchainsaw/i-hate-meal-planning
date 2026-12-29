@@ -1,0 +1,125 @@
+# Every push is tested and built. A tag such as v0.2.0 also publishes a release, which the apps then offer as an update.
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+permissions:
+  contents: read
+env:
+  DOTNET_NOLOGO: true
+  AVALONIA_TELEMETRY_OPTOUT: 1
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: 10.0.x }
+      - id: version
+        name: Take the version from the tag
+        run: |
+          version=$(grep -oPm1 '(?<=<Version>)[^<]+' Directory.Build.props)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#v}; fi
+          [[ $version =~ ^[0-9]+\.[0-9]{1,2}\.[0-9]{1,2}$ ]] || { echo "The tag should look like v1.2.3"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: dotnet test tests/Tests
+
+  desktop:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, rid: win-x64, exe: MealPlanning.exe, icon: src/App.Desktop/icon.ico }
+          - { os: ubuntu-latest, rid: linux-x64, exe: MealPlanning, icon: src/App/icon.png }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run: { shell: bash }
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet publish src/App.Desktop -c Release -r ${{ matrix.rid }} --self-contained -o app -p:Version=$VERSION
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools
+      - name: Make the installer
+        run: |
+          dotnet tool install vpk --tool-path tools --version $(grep -oPm1 '(?<=<VelopackVersion>)[^<]+' Directory.Build.props)
+          tools/vpk --yes pack --packId IHateMealPlanning --packTitle "I hate meal planning" --packVersion $VERSION --packDir app --mainExe ${{ matrix.exe }} --icon ${{ matrix.icon }} --outputDir out
+      - uses: actions/upload-artifact@v7
+        with: { name: "release-${{ matrix.rid }}", path: out, if-no-files-found: error }
+
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet workload install android
+      - name: Build, signed with a throwaway key
+        if: github.ref_type != 'tag'
+        run: dotnet publish src/App.Android -c Release -o out -p:Version=$VERSION
+      - name: Build, signed with the release key
+        if: github.ref_type == 'tag'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE" ] || { echo "The secret ANDROID_KEYSTORE is missing"; exit 1; }
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/release.keystore"
+          dotnet publish src/App.Android -c Release -o out -p:Version=$VERSION -p:AndroidKeyStore=true \
+            -p:AndroidSigningKeyStore="$RUNNER_TEMP/release.keystore" -p:AndroidSigningKeyAlias=app \
+            -p:AndroidSigningStorePass=env:KEYSTORE_PASSWORD -p:AndroidSigningKeyPass=env:KEYSTORE_PASSWORD
+      - run: |
+          mkdir apk
+          mv out/*-Signed.apk apk/IHateMealPlanning.apk
+          $(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner verify --print-certs apk/IHateMealPlanning.apk
+          $(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/aapt2 dump badging apk/IHateMealPlanning.apk | head -5
+      - uses: actions/upload-artifact@v7
+        with: { name: release-android, path: apk, if-no-files-found: error }
+
+  server:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --build-arg VERSION=$VERSION -t $IMAGE:$VERSION -t $IMAGE:latest .
+      - name: Check that it starts
+        run: |
+          docker run -d --name server -p 8080:8080 $IMAGE:latest
+          curl --retry 10 --retry-all-errors --retry-delay 1 -fsS localhost:8080/api/info
+          docker exec server dotnet MealPlanning.Server.dll pair
+      - if: github.ref_type == 'tag'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u ${{ github.actor }} --password-stdin <<< "$TOKEN"
+          docker push --all-tags $IMAGE
+
+  # Last and in one step, so the apps never see half a release.
+  release:
+    if: github.ref_type == 'tag'
+    needs: [desktop, android, server]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { path: files, merge-multiple: true }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#v}" --generate-notes
