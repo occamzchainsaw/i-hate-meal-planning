@@ -54,7 +54,7 @@ docker compose exec server dotnet MealPlanning.Server.dll claude-token
 
 ## Releases
 
-On the [Build page](https://github.com/occamzchainsaw/i-hate-meal-planning/actions/workflows/build.yml), choose Run workflow and type the new version. That builds everything and publishes the release. The Android app is signed with the key in the repository secrets `ANDROID_KEYSTORE` (the keystore as base64, with the key under the alias `app`) and `ANDROID_KEYSTORE_PASSWORD`. Keep a copy of the keystore: Android refuses updates signed with another key.
+Pushing a tag such as `v0.2.0` builds everything and publishes the release. The Android app is signed with the key in the repository secrets `ANDROID_KEYSTORE` (the keystore as base64, with the key under the alias `app`) and `ANDROID_KEYSTORE_PASSWORD`. Keep a copy of the keystore: Android refuses updates signed with another key.
 
 ## Code
 
