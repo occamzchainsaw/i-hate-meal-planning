@@ -107,10 +107,18 @@ jobs:
         run: |
           sudo chmod 666 /dev/kvm
           export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools
-          (yes || true) | sdkmanager --install emulator platform-tools "system-images;android-35;google_apis;x86_64" > /dev/null
+          # Otherwise avdmanager writes the phone to one folder and the emulator looks in another.
+          export ANDROID_AVD_HOME=$HOME/.android/avd
+          mkdir -p "$ANDROID_AVD_HOME"
+          (yes 2> /dev/null || true) | sdkmanager --install emulator platform-tools "system-images;android-35;google_apis;x86_64" > /dev/null
           echo no | avdmanager create avd -n phone -k "system-images;android-35;google_apis;x86_64" -d pixel_6
-          (emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &)
-          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          nohup emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          for i in $(seq 120); do
+            [ "$(adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && exit 0
+            kill -0 $! 2> /dev/null || break
+            sleep 2
+          done
+          cat emulator.log; df -h /; exit 1
       - name: Install and open the app
         run: |
           export PATH=$PATH:$ANDROID_HOME/platform-tools
