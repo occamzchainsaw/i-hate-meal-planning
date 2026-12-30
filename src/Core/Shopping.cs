@@ -1,9 +1,15 @@
 namespace MealPlanning.Core;
 
-/// <param name="Amount">What to buy, in g, ml or the unit as written.</param>
-/// <param name="Needed">The whole amount the plan needs. Differs from Amount when some of it is already ticked off.</param>
+/// <param name="Amount">What to buy, in g, ml or the unit as written. Rounded up to what the shop sells, if that is known.</param>
+/// <param name="Text">The same for reading, such as "2 × 400 g".</param>
+/// <param name="Exact">What the plan really needs, for reading. Empty if that is what to buy.</param>
+/// <param name="Bought">What is already ticked off, when the plan has come to need more than that.</param>
 /// <param name="Why">What it is for.</param>
-public sealed record ShoppingLine(string Key, string Name, decimal? Amount, decimal? Needed, string Unit, string Why, bool Checked, bool Manual);
+/// <param name="Mark">What the user did to this line so far.</param>
+public sealed record ShoppingLine(string Key, string Name, decimal? Amount, string Unit, string Text, string Exact, decimal? Bought, string Why, bool Checked, bool Manual, ShoppingMark? Mark)
+{
+    public decimal? Total => Amount is null ? null : Amount + (Bought ?? 0);
+}
 
 public static class Shopping
 {
@@ -23,8 +29,15 @@ public static class Shopping
         {
             if (!state.IsBought(name)) return;
             var (factor, u) = Amounts.Base(unit);
+            var written = Key(name, u);
+            var shop = state.ShopItem(name);
+            // In the shop's unit, so 2 apples and 300 g of apples become one line.
+            var turned = amount is null ? 1 : shop?.Factor(u);
+            if (shop is not null && turned is { } t) (factor, u) = (factor * t, shop.Unit);
+            else shop = null;
             var key = Key(name, u);
-            if (!needs.TryGetValue(key, out var need)) needs[key] = need = new(name.Trim(), u);
+            if (!needs.TryGetValue(key, out var need)) needs[key] = need = new(name.Trim(), u, shop);
+            need.Written[written] = turned ?? 1;
             if (amount is { } a) need.Amount = (need.Amount ?? 0) + a * factor;
             if (!need.Why.Contains(why)) need.Why.Add(why);
         }
@@ -48,31 +61,38 @@ public static class Shopping
         foreach (var (key, need) in needs)
         {
             var mark = marks.GetValueOrDefault(key);
+            // A shop size can change the unit of a line that already has a tick or an edit.
+            if (mark is null && need.Written.Count == 1 && need.Written.First() is var (written, turned) && marks.TryGetValue(written, out var old))
+                mark = old with { Key = key, CheckedAmount = old.CheckedAmount * turned, AmountOverride = old.AmountOverride * turned };
             if (mark is { Removed: true }) continue;
+
             var needed = mark?.AmountOverride ?? need.Amount;
-            var isChecked = mark is { Checked: true };
-            var amount = needed;
+            decimal? bought = mark is { Checked: true } ? mark.CheckedAmount ?? needed : null;
+            var isChecked = mark is { Checked: true } && !(needed > bought + 0.01m);
             var why = string.Join(", ", need.Why);
-            if (isChecked && needed > (mark!.CheckedAmount ?? needed) + 0.01m)
+            if (bought is not null && !isChecked) why = "More than you ticked off. " + why;
+            var amount = isChecked ? bought : needed - (bought ?? 0);
+            var (text, exact) = (Amounts.Format(amount, need.Unit), "");
+            if (amount is { } a && mark?.AmountOverride is null && need.Shop?.Packages(a) is { Count: > 0 } packages)
             {
-                // The plan needs more than was bought: show only the difference.
-                isChecked = false;
-                amount = needed - mark.CheckedAmount;
-                why = "More than you ticked off. " + why;
+                text = need.Shop.Describe(packages);
+                var total = packages.Sum(p => p.Count * p.Size);
+                if (Math.Abs(total - a) > a / 1000) exact = Amounts.Format(a, need.Unit);
+                amount = total;
             }
-            lines.Add(new(key, need.Name, amount, needed, need.Unit, why, isChecked, false));
+            lines.Add(new(key, need.Name, amount, need.Unit, text, exact, isChecked ? null : bought, why, isChecked, false, mark));
         }
         foreach (var mark in marks.Values.Where(m => m.ManualName is not null && !m.Removed).OrderBy(m => m.Key))
-            lines.Add(new(mark.Key, mark.ManualName!, null, null, "", "Added by you", mark.Checked, true));
+            lines.Add(new(mark.Key, mark.ManualName!, null, "", "", "", null, "Added by you", mark.Checked, true, mark));
         return [.. lines.OrderBy(l => l.Manual).ThenBy(l => l.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
     static ShoppingMark Current(PlanState state, ShoppingDay day, ShoppingLine line, DateTimeOffset now) =>
-        (state.Marks.FirstOrDefault(m => m.ShoppingDayId == day.Id && m.Key == line.Key)
+        (state.Marks.FirstOrDefault(m => m.ShoppingDayId == day.Id && m.Key == line.Key) ?? line.Mark
             ?? new ShoppingMark { ShoppingDayId = day.Id, Key = line.Key }) with { UpdatedAt = now };
 
     public static ShoppingMark Tick(PlanState state, ShoppingDay day, ShoppingLine line, bool on, DateTimeOffset now) =>
-        Current(state, day, line, now) with { Checked = on, CheckedAmount = on ? line.Needed : null };
+        Current(state, day, line, now) with { Checked = on, CheckedAmount = on ? line.Total : null };
 
     public static ShoppingMark Remove(PlanState state, ShoppingDay day, ShoppingLine line, DateTimeOffset now) =>
         Current(state, day, line, now) with { Removed = true };
@@ -85,10 +105,13 @@ public static class Shopping
 
     static string Key(string name, string unit) => name.Trim().ToLowerInvariant() + "|" + unit;
 
-    sealed class Need(string name, string unit)
+    sealed class Need(string name, string unit, ShopItem? shop)
     {
         public string Name { get; } = name;
         public string Unit { get; } = unit;
+        public ShopItem? Shop { get; } = shop;
+        /// <summary>The keys this line would have without a shop size, and how to turn their amounts into the shop's unit.</summary>
+        public Dictionary<string, decimal> Written { get; } = [];
         public decimal? Amount { get; set; }
         public List<string> Why { get; } = [];
     }

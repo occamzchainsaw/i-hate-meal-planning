@@ -12,7 +12,7 @@ public class PlanTests
     public void Missing_fields_read_as_empty()
     {
         PlanChanges.Apply(new(), System.Text.Json.JsonSerializer.Deserialize("""{"meals":[{"id":"11111111-1111-1111-1111-111111111111","date":"2030-01-01","slot":"Lunch","parts":[{"kind":"Text","name":"x"}]}]}""", CoreJson.Default.ChangeSet)!);
-        foreach (var type in new[] { typeof(PlanState), typeof(ChangeSet), typeof(Recipe), typeof(Cooking), typeof(CookItem), typeof(Meal), typeof(MealPart), typeof(ShoppingMark) })
+        foreach (var type in new[] { typeof(PlanState), typeof(ChangeSet), typeof(Recipe), typeof(Cooking), typeof(CookItem), typeof(Meal), typeof(MealPart), typeof(ShoppingMark), typeof(ShopItem), typeof(Measure) })
         {
             var made = System.Text.Json.JsonSerializer.Deserialize("""{"id":"11111111-1111-1111-1111-111111111111","name":"x","key":"x","kind":"Text","date":"2030-01-01","slot":"Lunch","shoppingDayId":"11111111-1111-1111-1111-111111111111"}""", CoreJson.Default.GetTypeInfo(type)!)!;
             var nullable = new System.Reflection.NullabilityInfoContext();
@@ -124,6 +124,119 @@ public class ShoppingTests
         s = PlanChanges.Apply(s, new() { BuyAgain = ["Onion"] });
         Assert.Equal(1.5m, Line(s, "Onion").Amount);
         Assert.Throws<PlanException>(() => PlanChanges.Apply(s, new() { DontBuy = [" "] }));
+    }
+
+    static ShopItem Sold(string name, string unit, params decimal[] sizes) => new() { Name = name, Unit = unit, Sizes = sizes };
+    static PlanState Shops(PlanState s, params ShopItem[] items) => PlanChanges.Apply(s, new() { ShopItems = items });
+    static PlanState Buying(params Ingredient[] what) =>
+        Plan() with { Recipes = [Curry with { Ingredients = what }], Meals = [], Cookings = [Session with { Items = [CurryItem] }] };
+
+    [Theory]
+    [InlineData(600, "ml", new[] { 500.0, 1000 }, "1 l")]
+    [InlineData(1000.5, "ml", new[] { 500.0, 1000 }, "1 l")]
+    [InlineData(1100, "ml", new[] { 500.0, 1000 }, "1 l + 500 ml")]
+    [InlineData(700, "g", new[] { 400.0 }, "2 × 400 g")]
+    [InlineData(250, "g", new[] { 200.0, 1000 }, "2 × 200 g")]
+    [InlineData(850, "g", new[] { 100.0, 1000 }, "1 kg")]
+    [InlineData(600, "g", new[] { 250.0, 400, 500 }, "400 g + 250 g")]
+    [InlineData(3.5, "", new[] { 1.0 }, "4")]
+    [InlineData(7, "", new[] { 6.0, 10 }, "10")]
+    [InlineData(13, "", new[] { 6.0, 10 }, "10 + 6")]
+    [InlineData(1.2, "bunch", new[] { 1.0 }, "2 bunch")]
+    [InlineData(25000, "g", new[] { 1.0, 2, 5, 10, 20, 1000 }, "25 × 1 kg")]
+    public void Buys_what_covers_the_need_with_little_too_much(double need, string unit, double[] sizes, string expected)
+    {
+        var item = Sold("x", unit, [.. sizes.Select(s => (decimal)s)]);
+        var packages = item.Packages((decimal)need);
+        Assert.Equal(expected, item.Describe(packages));
+        Assert.True(packages.Sum(p => p.Count * p.Size) >= (decimal)need * 0.999m);
+    }
+
+    [Fact]
+    public void Odd_sizes_do_not_make_the_list_slow()
+    {
+        var time = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var need in new[] { 4999m, 9999, 5000000, 0.001m }) Sold("x", "g", 1, 2, 3, 4, 5, 10000).Packages(need);
+        foreach (var need in new[] { 777m, 5000, 12345 }) Sold("x", "g", 170, 230, 310, 370, 410, 530).Packages(need);
+        Assert.True(time.ElapsedMilliseconds < 1000, $"{time.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
+    public void The_list_shows_what_shops_sell_and_what_is_needed()
+    {
+        var s = Shops(Buying(new("Milk", 600, "ml"), new("Apple", 3.5m), new("Cheese", 120, "g"), new("Honey", 45, "g")),
+            Sold("milk", "l", 0.5m, 1), Sold("Apple", "", 1), Sold("Cheese", "g"));
+        (string, string) Of(string name) => (Line(s, name).Text, Line(s, name).Exact);
+        Assert.Equal(("1 l", "600 ml"), Of("Milk"));
+        Assert.Equal(("4", "3½"), Of("Apple"));
+        // Sold in any amount, and not known yet.
+        Assert.Equal(("120 g", ""), Of("Cheese"));
+        Assert.Equal(("45 g", ""), Of("Honey"));
+    }
+
+    [Fact]
+    public void Different_units_become_one_line_when_a_measure_connects_them()
+    {
+        var s = Buying(new("Apple", 2), new("apple", 300, "g"), new("Tomato paste", 2, "tbsp"), new("Garlic", 3, "cloves"));
+        Assert.Equal(2, Shopping.List(s, ShopWed).Count(l => l.Name.Equals("apple", StringComparison.OrdinalIgnoreCase)));
+        Measure M(string unit, decimal amount, string to) => new() { Unit = unit, Amount = amount, In = to };
+        s = Shops(s, Sold("Apple", "", 1) with { Measures = [M("", 180, "g")] },
+            // By way of ml, which every spoon has.
+            Sold("Tomato paste", "g", 200) with { Measures = [M("ml", 1.1m, "g")] },
+            Sold("Garlic", "", 1) with { Measures = [M("", 10, "clove")] });
+        Assert.Equal(["4", "1", "200 g"], Shopping.List(s, ShopWed).Select(l => l.Text));
+        Assert.Equal("33 g", Line(s, "Tomato paste").Exact);
+        Assert.All(Ingredients.Used(s), i => Assert.True(i.IsClear, i.Name));
+
+        // Without a way to turn it, the amount keeps a line of its own.
+        s = Shops(s, Sold("Apple", "", 1));
+        Assert.Equal(["2", "300 g"], Shopping.List(s, ShopWed).Where(l => l.Name.Equals("apple", StringComparison.OrdinalIgnoreCase)).Select(l => l.Text));
+        Assert.Equal(["g"], Ingredients.Used(s).Single(i => !i.IsClear).Unclear);
+    }
+
+    [Fact]
+    public void What_is_left_in_a_package_covers_a_bigger_plan_until_the_next_shopping_day()
+    {
+        PlanState Milk(PlanState s, decimal ml) => s with { Recipes = [Curry with { Ingredients = [new("Milk", ml, "ml")] }] };
+        var s = Shops(Buying(new Ingredient("Milk", 600, "ml")), Sold("Milk", "ml", 500, 1000));
+        s = Mark(s, Shopping.Tick(s, ShopWed, Line(s, "Milk"), true, T));
+        Assert.Equal((true, "1 l"), (Line(s, "Milk").Checked, Line(s, "Milk").Text));
+        Assert.True(Line(Milk(s, 900), "Milk").Checked);
+
+        s = Milk(s, 1200);
+        Assert.Equal((false, "500 ml", "200 ml"), (Line(s, "Milk").Checked, Line(s, "Milk").Text, Line(s, "Milk").Exact));
+        s = Mark(s, Shopping.Tick(s, ShopWed, Line(s, "Milk"), true, T.AddMinutes(1)));
+        Assert.True(Line(Milk(s, 1500), "Milk").Checked);
+        Assert.False(Line(Milk(s, 1600), "Milk").Checked);
+    }
+
+    [Fact]
+    public void Ticks_and_edits_survive_a_new_shop_size()
+    {
+        var s = Buying(new("Apple", 360, "g"), new("Pear", 360, "g"), new("Plum", 360, "g"));
+        s = Mark(s, Shopping.Tick(s, ShopWed, Line(s, "Apple"), true, T));
+        s = Mark(s, Shopping.SetAmount(s, ShopWed, Line(s, "Pear"), 540, T));
+        s = Mark(s, Shopping.Remove(s, ShopWed, Line(s, "Plum"), T));
+        s = Shops(s, [.. new[] { "Apple", "Pear", "Plum" }.Select(n => Sold(n, "", 1) with { Measures = [new() { Unit = "", Amount = 180, In = "g" }] })]);
+        Assert.Equal((true, "2"), (Line(s, "Apple").Checked, Line(s, "Apple").Text));
+        Assert.Equal("3", Line(s, "Pear").Text);
+        Assert.DoesNotContain(Shopping.List(s, ShopWed), l => l.Name == "Plum");
+        // Ticking keeps the amount that was typed in.
+        s = Mark(s, Shopping.Tick(s, ShopWed, Line(s, "Pear"), true, T.AddMinutes(1)));
+        Assert.Equal((true, "3"), (Line(s, "Pear").Checked, Line(s, "Pear").Text));
+    }
+
+    [Fact]
+    public void Shop_sizes_are_replaced_by_name_and_checked()
+    {
+        var s = Shops(Plan(), Sold("Milk", "l", 1, 0.5m), Sold("Rice", "kg", 1));
+        s = Shops(s, Sold(" milk ", "ml", 750));
+        Assert.Equal([750m], s.ShopItem("Milk")!.Sizes);
+        Assert.Equal(("g", 1000m), (s.ShopItem("rice")!.Unit, s.ShopItem("rice")!.Sizes[0]));
+        s = PlanChanges.Apply(s, new() { DeleteShopItems = ["MILK"] });
+        Assert.Null(s.ShopItem("Milk"));
+        Assert.Throws<PlanException>(() => Shops(s, Sold("Milk", "ml", 0)));
+        Assert.Throws<PlanException>(() => Shops(s, Sold("Milk", "ml", 1), Sold("milk", "ml", 2)));
     }
 
     [Fact]

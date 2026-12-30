@@ -45,6 +45,7 @@ public sealed class Store
             ShoppingDays = Load(db, "shopping-day", CoreJson.Default.ShoppingDay),
             Marks = Load(db, "mark", CoreJson.Default.ShoppingMark),
             DontBuy = Load(db, "dont-buy", CoreJson.Default.String),
+            ShopItems = Load(db, "shop-item", CoreJson.Default.ShopItem),
         };
     }
 
@@ -85,6 +86,7 @@ public sealed class Store
         Diff(db, tx, "shopping-day", _state.ShoppingDays, next.ShoppingDays, x => x.Id.ToString(), CoreJson.Default.ShoppingDay);
         Diff(db, tx, "mark", _state.Marks, next.Marks, x => $"{x.ShoppingDayId}/{x.Key}", CoreJson.Default.ShoppingMark);
         Diff(db, tx, "dont-buy", _state.DontBuy, next.DontBuy, x => x.ToLowerInvariant(), CoreJson.Default.String);
+        Diff(db, tx, "shop-item", _state.ShopItems, next.ShopItems, x => x.Name.ToLowerInvariant(), CoreJson.Default.ShopItem);
         SetSetting(db, tx, RevisionKey, next.Revision.ToString());
         tx.Commit();
         return _state = next;

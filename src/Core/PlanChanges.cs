@@ -21,6 +21,10 @@ public static class PlanChanges
                 ? state.DontBuy
                 : [.. state.DontBuy.Concat(c.DontBuy.Select(n => n.Trim())).Distinct(StringComparer.OrdinalIgnoreCase)
                     .Except(c.BuyAgain.Select(n => n.Trim()), StringComparer.OrdinalIgnoreCase)],
+            ShopItems = c.ShopItems.Count + c.DeleteShopItems.Count == 0
+                ? state.ShopItems
+                : [.. state.ShopItems.Where(i => !c.ShopItems.Select(n => n.Name).Concat(c.DeleteShopItems).Any(n => n.Trim().Equals(i.Name, StringComparison.OrdinalIgnoreCase))),
+                    .. c.ShopItems.Select(i => i.Tidy())],
         };
         Validate(next, c);
         return next;
@@ -78,6 +82,15 @@ public static class PlanChanges
             }
 
         Require(c.DontBuy.All(n => !string.IsNullOrWhiteSpace(n)), "Something that is never bought needs a name.");
+
+        foreach (var i in c.ShopItems)
+        {
+            Require(!string.IsNullOrWhiteSpace(i.Name), "A shop size needs the name of an ingredient.");
+            Require(i.Sizes.All(s => s > 0), $"{i.Name}: sizes must be above zero.");
+            Require(i.Sizes.Count <= 6, $"{i.Name}: give at most six sizes.");
+            Require(i.Measures.All(m => m.Amount > 0), $"{i.Name}: a measure must be above zero.");
+        }
+        Require(c.ShopItems.Select(i => i.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == c.ShopItems.Count, "The same ingredient has two shop sizes in one change.");
 
         var items = next.Cookings.SelectMany(k => k.Items).Select(i => i.Id).ToList();
         Require(items.Distinct().Count() == items.Count, "Two cooked items have the same id.");

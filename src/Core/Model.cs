@@ -86,7 +86,7 @@ public sealed record ShoppingMark
     public required Guid ShoppingDayId { get; init; }
     public required string Key { get; init; }
     public bool Checked { get; init; }
-    /// <summary>The amount that was needed when it was ticked, so a later increase shows up again.</summary>
+    /// <summary>The amount that was bought when it was ticked, so a later need for more shows up again.</summary>
     public decimal? CheckedAmount { get; init; }
     public decimal? AmountOverride { get; init; }
     public bool Removed { get; init; }
@@ -105,6 +105,10 @@ public sealed record PlanState
     public IReadOnlyList<ShoppingMark> Marks { get; set; } = [];
     /// <summary>Names of ingredients that are never bought, such as water. They stay in the recipes.</summary>
     public IReadOnlyList<string> DontBuy { get; set; } = [];
+
+    public IReadOnlyList<ShopItem> ShopItems { get; set; } = [];
+
+    public ShopItem? ShopItem(string name) => ShopItems.FirstOrDefault(i => i.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
 
     public bool IsBought(string name) => !DontBuy.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase);
 
@@ -125,6 +129,9 @@ public sealed record ChangeSet
     public IReadOnlyList<Guid> DeleteShoppingDays { get; set; } = [];
     public IReadOnlyList<string> DontBuy { get; set; } = [];
     public IReadOnlyList<string> BuyAgain { get; set; } = [];
+    /// <summary>Each replaces the one with the same name.</summary>
+    public IReadOnlyList<ShopItem> ShopItems { get; set; } = [];
+    public IReadOnlyList<string> DeleteShopItems { get; set; } = [];
 }
 
 public sealed record ServerInfo(string Version, int ApiVersion);
@@ -135,7 +142,7 @@ public sealed record ErrorResponse(string Error);
 public static class Api
 {
     /// <summary>Raised when an older app or server can no longer talk to the other.</summary>
-    public const int Version = 2;
+    public const int Version = 3;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]

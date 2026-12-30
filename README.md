@@ -4,6 +4,7 @@ Plans when to cook separately from when to eat. For one person, with a server at
 
 - A cooking session makes portions and meals use them up. The plan shows portions without a meal and meals without food.
 - Each shopping list covers everything until the next shopping day. Ticks and your own changes stay when the plan changes, and the list works without a connection.
+- The list shows what shops sell, such as 1 l of milk when the plan needs 600 ml. Claude fills in the sizes, once for each ingredient, and you can correct them in the app. What is left over is not carried to the next list.
 - Claude can read and change the plan, the recipes and the shopping list.
 
 ## Server

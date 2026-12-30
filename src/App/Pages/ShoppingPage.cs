@@ -75,19 +75,19 @@ sealed class ShoppingPage(Guid? dayId) : Page
         };
         var name = Ui.Text(line.Name, color: color, weight: line.Checked ? FontWeight.Normal : FontWeight.SemiBold);
         if (line.Checked) name.TextDecorations = TextDecorations.Strikethrough;
-        var text = Ui.Column(0, name, line.Checked ? null : Ui.Small(line.Why));
+        var text = Ui.Column(0, name, line.Checked ? null : Ui.Small(line.Exact == "" ? line.Why : $"Needs {line.Exact}. {line.Why}"));
         text.VerticalAlignment = VerticalAlignment.Center;
         var content = new DockPanel { HorizontalSpacing = 12 };
         DockPanel.SetDock(box, Dock.Left);
-        content.Children.AddRange([box, Ui.Fill(text, Ui.Text(Amounts.Format(line.Amount, line.Unit), color: color))]);
-        var tick = Ui.Plain(content, () => Model.Mark(Shopping.Tick(Plan, day, line, !line.Checked, DateTimeOffset.UtcNow)), $"{line.Name} {Amounts.Format(line.Amount, line.Unit)}, {(line.Checked ? "in the basket" : "to buy")}");
+        content.Children.AddRange([box, Ui.Fill(text, Ui.Text(line.Text, color: color))]);
+        var tick = Ui.Plain(content, () => Model.Mark(Shopping.Tick(Plan, day, line, !line.Checked, DateTimeOffset.UtcNow)), $"{line.Name} {line.Text}, {(line.Checked ? "in the basket" : "to buy")}");
         tick.CornerRadius = default;
         tick.MinHeight = 48;
 
         var more = Ui.Icon("M12,5 L12,5.1 M12,12 L12,12.1 M12,19 L12,19.1", $"Change or remove {line.Name}", () => { });
         more.Click += (_, _) => Ui.Menu(more, [
-            .. line.Manual ? [] : new (string, Action)[] { ("Change amount", () => { _editing = line.Key; _amount.Text = line.Needed?.ToString("0.##") ?? ""; Redraw(); }) },
-            .. line.Manual ? [] : new (string, Action)[] { ("Never buy this", () => Save(_ => new() { DontBuy = [line.Name] })) },
+            .. line.Manual ? [] : new (string, Action)[] { ("Change amount", () => { _editing = line.Key; _amount.Text = line.Total?.ToString("0.##") ?? ""; Redraw(); }) },
+            .. line.Manual ? [] : new (string, Action)[] { ("Shop sizes", () => Open(new ShopSizePage(line.Name))), ("Never buy this", () => Save(_ => new() { DontBuy = [line.Name] })) },
             ("Remove from list", () => Model.Mark(Shopping.Remove(Plan, day, line, DateTimeOffset.UtcNow)))]);
         var row = Ui.Fill(tick, more);
         row.HorizontalSpacing = 0;
@@ -174,5 +174,70 @@ sealed class DontBuyPage : Page
         if (string.IsNullOrWhiteSpace(_new.Text)) return;
         var name = _new.Text.Trim();
         Save(_ => new() { DontBuy = [name] }, () => { _new.Text = ""; Redraw(); });
+    }
+}
+
+/// <summary>How one ingredient is sold, so the lists can show what to buy.</summary>
+sealed class ShopSizePage(string name) : Page
+{
+    TextBox? _sizes, _weight;
+    string? _error;
+
+    public override string Title => name;
+    public override string Subtitle => "How it is sold, for every recipe that uses it";
+    public override bool Typing => true;
+
+    public override Control Body()
+    {
+        var item = Plan.ShopItem(name);
+        if (_sizes is null)
+        {
+            _sizes = Ui.Input("Sizes", string.Join('\n', item?.Sizes.Select(s => Size(s, item.Unit)) ?? []), multiline: true, example: "500 ml\n1 l");
+            _sizes.MinHeight = 110;
+            _weight = Ui.Input("Weight of one piece", Weight(item) is { } w ? Size(w.Amount, w.In) : "", example: "180 g");
+        }
+        PlainItemPage.Detach(_sizes, _weight!);
+        var use = Ingredients.Used(Plan).FirstOrDefault(i => i.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        return Ui.Column(12, _error is null ? null : Ui.Warning(_error),
+            item is not null && use is { Unclear.Count: > 0 } ? Ui.Warning($"Your recipes also use {string.Join(" and ", use.Unclear.Select(Unit))}. Those amounts get a line of their own.") : null,
+            Ui.Labelled("Sizes, one on each line", _sizes),
+            Ui.Text("Write 1 for things sold by the piece. Leave it empty if you can buy any amount.", 14, Ui.Muted),
+            Ui.Labelled("Weight of one piece, if it is sold by the piece but a recipe weighs it, or the other way round", _weight!),
+            item is null ? null : Ui.Secondary("Forget the sizes", () => Save(_ => new() { DeleteShopItems = [name] }, Close)));
+    }
+
+    public override Control Bar() => Ui.Even(8, Ui.Secondary("Cancel", Close), Ui.Primary("Save", Store));
+
+    static string Unit(string u) => u == "" ? "pieces" : u;
+    static string Size(decimal amount, string unit) => unit is "g" or "ml" ? Amounts.Format(amount, unit) : $"{amount:0.##} {unit}".Trim();
+    static Measure? Weight(ShopItem? item) => item?.Measures.FirstOrDefault(m => m.Unit == "" && Amounts.Base(m.In).Unit is "g" or "ml");
+
+    /// <summary>Reads "500 ml" or "6". Null if it is something else.</summary>
+    static (decimal Amount, string Unit)? Read(string text)
+    {
+        // The same reading as for ingredients, which needs a name behind the amount.
+        if (IngredientLine.Parse(text + " x") is not { Amount: { } amount, Name: "x" } read) return null;
+        var (factor, unit) = Amounts.Base(read.Unit);
+        return (amount * factor, unit);
+    }
+
+    void Store()
+    {
+        var old = Plan.ShopItem(name);
+        var sizes = (_sizes!.Text ?? "").Split('\n').Select(l => l.Trim()).Where(l => l != "").Select(Read).ToList();
+        (decimal Amount, string Unit)? weight = string.IsNullOrWhiteSpace(_weight!.Text) ? null : Read(_weight.Text);
+        _error = sizes.Contains(null) ? "Write each size like 500 ml, 1 kg or 6."
+            : sizes.Select(s => s!.Value.Unit).Distinct().Count() > 1 ? "Use the same kind of unit for every size."
+            : sizes.Count > 6 ? "Six sizes at most."
+            : !string.IsNullOrWhiteSpace(_weight.Text) && weight is not { Unit: "g" or "ml" } ? "Write the weight like 180 g."
+            : null;
+        if (_error is not null) { Redraw(); return; }
+
+        var before = Weight(old);
+        List<Measure> measures = [.. old?.Measures.Where(m => m != before) ?? []];
+        if (weight is { } w) measures.Add(new() { Unit = "", Amount = w.Amount, In = w.Unit });
+        // Without sizes the unit is still needed, for adding up.
+        var unit = sizes.Count > 0 ? sizes[0]!.Value.Unit : old?.Unit ?? Ingredients.Used(Plan).FirstOrDefault(i => i.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Units.FirstOrDefault() ?? "";
+        Save(_ => new() { ShopItems = [new() { Name = name, Unit = unit, Sizes = [.. sizes.Select(s => s!.Value.Amount)], Measures = measures, ByHand = true }] }, Close);
     }
 }

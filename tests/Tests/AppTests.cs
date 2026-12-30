@@ -470,6 +470,42 @@ public sealed class AppTests : IAsyncLifetime
     });
 
     [Fact]
+    public Task Shows_shop_sizes_and_lets_the_user_correct_them() => Run(async () =>
+    {
+        Fill();
+        _store.Apply(new ChangeSet
+        {
+            ShopItems = [new() { Name = "Coconut milk", Unit = "ml", Sizes = [400] }, new() { Name = "Chicken breast", Unit = "g", Sizes = [300, 500] }, new() { Name = "Onion", Sizes = [1] },
+                new() { Name = "Rice", Unit = "g", Sizes = [1000] }, new() { Name = "Tortilla", Sizes = [6, 8] }, new() { Name = "Hummus", Unit = "g", Sizes = [200] }],
+        });
+        await Start();
+        await Click("Shopping");
+        Assert.True(Sees("Needs 180 g") && Sees("1 kg"));
+        await Picture("shop-sizes");
+        await Click("Chicken breast 500 g, to buy");
+        await Until(() => _store.State.Marks.Any(m => m.CheckedAmount == 500));
+
+        await Pick("Change or remove Rice", "Shop sizes");
+        await Type("Sizes", "a bag");
+        await Click("Save");
+        Assert.True(Sees("Write each size like"));
+        await Type("Sizes", "0,5 kg\r\n2 kg");
+        await Picture("shop-size-edit");
+        await ClickAndSave("Save");
+        Assert.Equal([500m, 2000m], _store.State.ShopItem("rice")!.Sizes);
+        Assert.True(_store.State.ShopItem("rice")!.ByHand && Sees("500 g"));
+
+        await Pick("Change or remove Spinach", "Shop sizes");
+        await Type("Sizes", "1");
+        await Type("Weight of one piece", "125 g");
+        await ClickAndSave("Save");
+        Assert.True(Sees("Needs 1.6"));
+        await Pick("Change or remove Spinach", "Shop sizes");
+        await ClickAndSave("Forget the sizes");
+        Assert.Null(_store.State.ShopItem("Spinach"));
+    });
+
+    [Fact]
     public Task Marks_things_that_are_never_bought() => Run(async () =>
     {
         Fill();

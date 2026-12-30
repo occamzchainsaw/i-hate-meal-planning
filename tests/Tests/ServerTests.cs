@@ -189,6 +189,48 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Claude_is_told_what_to_describe_and_describes_it_in_one_call()
+    {
+        _store.Apply(new ChangeSet { DontBuy = ["Salt"], ShopItems = [new() { Name = "Rice", Unit = "g", Sizes = [1000], ByHand = true }] });
+        await using var claude = await Claude();
+        async Task<JsonElement> Call(string tool, string json)
+        {
+            var r = await claude.CallToolAsync(tool, Args(json));
+            Assert.True(r.IsError is not true, Text(r));
+            return JsonDocument.Parse(Text(r)).RootElement;
+        }
+        static string[] Names(JsonElement list) => [.. list.EnumerateArray().Select(i => i.GetProperty("name").GetString()!)];
+
+        var saved = await Call("save_recipes", """
+            { "recipes": [{ "name": "Porridge", "portions": 1, "steps": [], "ingredients": [
+              { "name": "Milk", "amount": 300, "unit": "ml" }, { "name": "Water", "amount": 100, "unit": "ml" }, { "name": "Apple", "amount": 90, "unit": "g" }, { "name": "Salt" }, { "name": "Rice", "amount": 50, "unit": "g" }] }] }
+            """);
+        Assert.Equal(["Apple", "Milk", "Water"], Names(saved.GetProperty("ingredientsToDo")));
+
+        var set = await Call("set_ingredients", """
+            { "ingredients": [{ "name": "Milk", "soldIn": "l", "sizes": [0.5, 1] }, { "name": "Water", "dontBuy": true }, { "name": "Apple", "soldIn": "", "sizes": [1] }, { "name": "Rice", "soldIn": "g", "sizes": [500] }] }
+            """);
+        Assert.Equal("Rice", set.GetProperty("keptAsUserSet")[0].GetString());
+        Assert.Contains("turns g into pieces", set.GetProperty("stillToDo")[0].GetProperty("toDo").GetString());
+        set = await Call("set_ingredients", """{ "ingredients": [{ "name": "Apple", "soldIn": "", "sizes": [1], "measures": [{ "unit": "", "amount": 180, "in": "g" }] }] }""");
+        Assert.Empty(set.GetProperty("stillToDo").EnumerateArray());
+
+        // The server keeps it, and the list uses it.
+        var s = new Store(_dir).State;
+        Assert.Equal([1000m], s.ShopItem("rice")!.Sizes);
+        Assert.Equal([500m, 1000m], s.ShopItem("milk")!.Sizes);
+        var plan = await Call("save_plan", """
+            { "from": "2030-01-07", "to": "2030-01-07", "cookings": [], "shoppingDays": ["2030-01-07"], "meals": [{ "date": "2030-01-07", "slot": "Breakfast", "parts": [{ "kind": "Quick", "recipe": "Porridge", "portions": 2 }, { "kind": "Item", "name": "Tea", "amount": 1 }] }] }
+            """);
+        Assert.Equal(["Tea"], Names(plan.GetProperty("ingredientsToDo")));
+        var list = (await Call("get_shopping_list", """{ "date": "2030-01-07" }""")).GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("name").GetString()!, i => i.GetProperty("buy").GetString());
+        Assert.Equal(new() { ["Apple"] = "1", ["Milk"] = "1 l", ["Rice"] = "1 kg", ["Tea"] = "1" }, list);
+
+        await Call("set_ingredients", """{ "replaceUserSizes": true, "ingredients": [{ "name": "Rice", "soldIn": "g", "sizes": [500] }] }""");
+        Assert.Equal([500m], _store.State.ShopItem("Rice")!.Sizes);
+    }
+
+    [Fact]
     public async Task Every_tool_answers()
     {
         _store.Apply(Everything());
@@ -211,9 +253,10 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Contains("is a shopping day", await Call("set_shopping_day", """{ "date": "2030-01-09", "shopping": true }"""));
         Assert.Contains("450 g", await Call("get_shopping_list", """{ "date": "2030-01-02" }"""));
         Assert.Contains("Dish soap", await Call("add_to_shopping_list", """{ "date": "2030-01-02", "items": ["Dish soap"] }"""));
-        Assert.Contains("chicken", await Call("set_dont_buy", """{ "names": ["chicken"] }"""));
+        Assert.Contains("Say how it is sold", await Call("get_ingredients", """{ "onlyToDo": true }"""));
+        Assert.Contains("\"stillToDo\":[]", await Call("set_ingredients", """{ "ingredients": [{ "name": "chicken", "dontBuy": true }] }"""));
         Assert.DoesNotContain("450 g", await Call("get_shopping_list", """{ "date": "2030-01-02" }"""));
-        Assert.DoesNotContain("chicken", await Call("set_dont_buy", """{ "names": ["Chicken"], "dontBuy": false }"""));
+        await Call("set_ingredients", """{ "ingredients": [{ "name": "Chicken", "dontBuy": false }] }""");
         Assert.Contains("450 g", await Call("get_shopping_list", """{ "date": "2030-01-02" }"""));
         Assert.Contains("Deleted", await Call("delete_cooking", $$"""{ "id": "{{Session.Id}}" }"""));
     }

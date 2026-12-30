@@ -7,6 +7,18 @@ namespace MealPlanning.Server;
 
 public sealed record IngredientInput(string Name, [property: Description("Leave out for things like salt.")] decimal? Amount = null, [property: Description("g, kg, ml, l, tbsp, tsp, or empty for a count.")] string? Unit = null);
 
+public sealed record MeasureInput(
+    [property: Description("The recipe's unit, such as tbsp or clove. Empty for one piece.")] string Unit,
+    decimal Amount,
+    [property: Description("The unit of the amount, such as g. Empty for pieces.")] string In);
+
+public sealed record IngredientShopInput(
+    [property: Description("Exactly as written in the recipes. Upper and lower case do not matter. 'Water' does not cover 'water or stock'.")] string Name,
+    [property: Description("True for what is never bought. Only tap water, or what the user says they never buy. False puts it back on the lists. Leave out to change nothing.")] bool? DontBuy = null,
+    [property: Description("What the shop measures it in: g, kg, ml, l, or a unit such as bunch. Empty for things that are counted, such as apples and eggs.")] string? SoldIn = null,
+    [property: Description("The usual package sizes in that unit: [500, 1000] for milk in ml, [6, 10] for eggs, [1] for single pieces. Leave out if any amount can be bought.")] IReadOnlyList<decimal>? Sizes = null,
+    [property: Description("What the recipe's units are in the shop's unit, or on the way to it: 1 piece = 180 g for apples written in g but sold by the piece, 1 tbsp = 15 g for a paste. 1 tbsp = 15 ml and 1 tsp = 5 ml are already known.")] IReadOnlyList<MeasureInput>? Measures = null);
+
 public sealed record RecipeInput(
     string Name,
     [property: Description("How many portions the ingredient amounts make.")] int Portions,
@@ -45,10 +57,21 @@ public sealed record MealPartInput(
 public sealed record MealInput(DateOnly Date, MealSlot Slot, IReadOnlyList<MealPartInput> Parts);
 
 public sealed record RecipeSummary(Guid Id, string Name, int Portions, int? Minutes, int? KcalPerPortion);
-public sealed record PlanView(DateOnly From, DateOnly To, IReadOnlyList<Cooking> Cookings, IReadOnlyList<Meal> Meals, IReadOnlyList<DateOnly> ShoppingDays, IReadOnlyList<ProblemView> Problems);
+public sealed record PlanView(DateOnly From, DateOnly To, IReadOnlyList<Cooking> Cookings, IReadOnlyList<Meal> Meals, IReadOnlyList<DateOnly> ShoppingDays, IReadOnlyList<ProblemView> Problems,
+    [property: Description("Ingredients used here that need set_ingredients.")] IReadOnlyList<IngredientView> IngredientsToDo);
+public sealed record RecipesSaved(IReadOnlyList<RecipeSummary> Recipes, [property: Description("Ingredients in these recipes that need set_ingredients.")] IReadOnlyList<IngredientView> IngredientsToDo);
+public sealed record IngredientsSaved([property: Description("Left as they were, because the user set their sizes.")] IReadOnlyList<string> KeptAsUserSet, IReadOnlyList<IngredientView> StillToDo);
+public sealed record IngredientView(string Name, [property: Description("The units the recipes and the plan use for it.")] IReadOnlyList<string> Units, ShopItem? Shop, bool DontBuy, string? ToDo)
+{
+    public static IngredientView Of(IngredientUse i) => new(i.Name, i.Units, i.Shop, i.DontBuy, i.IsClear ? null
+        : i.Shop is null ? "Say how it is sold, or that it is never bought."
+        : $"Add a measure that turns {string.Join(" and ", i.Unclear.Select(Unit))} into {Unit(i.Shop.Unit)}. Give its sizes again in the same call.");
+
+    static string Unit(string u) => u == "" ? "pieces" : u;
+}
 public sealed record ProblemView(DateOnly Date, MealSlot? Slot, string Problem);
-public sealed record ShoppingView(DateOnly Date, DateOnly? NextShoppingDay, IReadOnlyList<ShoppingItemView> Items, [property: Description("Never put on any list.")] IReadOnlyList<string> DontBuy);
-public sealed record ShoppingItemView(string Name, string Amount, string For, bool InBasket);
+public sealed record ShoppingView(DateOnly Date, DateOnly? NextShoppingDay, IReadOnlyList<ShoppingItemView> Items);
+public sealed record ShoppingItemView(string Name, [property: Description("What to buy, in sizes the shop sells if those are known.")] string Buy, [property: Description("What the plan needs, if that is less.")] string? Needed, string For, bool InBasket);
 
 [McpServerToolType]
 public sealed class McpTools(Store store)
@@ -60,7 +83,9 @@ public sealed class McpTools(Store store)
         recipe ingredients to a list by hand.
         To plan a week, call get_recipes and get_plan, then save the whole week with one save_plan call. It is saved completely
         or not at all. Read the problems it returns: they show meals without food and portions without a meal.
-        Ingredients that are never bought, such as water, are marked with set_dont_buy and stay in the recipes.
+        The list rounds amounts up to what shops sell. For that it has to know, once for each ingredient name, how the thing is
+        sold. When a call returns ingredients to do, describe them all in one set_ingredients call right away, from what you know
+        about usual sizes where the user lives. Do not ask the user for them.
         Give the same ingredient the same name everywhere, so the shopping list can add the amounts up.
         """;
 
@@ -73,11 +98,12 @@ public sealed class McpTools(Store store)
     public Recipe GetRecipe([Description("Name or id.")] string recipe) => Guard(() => Find(store.State.Recipes, recipe));
 
     [McpServerTool(Name = "save_recipes", Destructive = true), Description("Adds new recipes, or replaces existing ones when their id is given.")]
-    public IReadOnlyList<RecipeSummary> SaveRecipes(IReadOnlyList<RecipeInput> recipes) => Guard(() =>
+    public RecipesSaved SaveRecipes(IReadOnlyList<RecipeInput> recipes) => Guard(() =>
     {
         List<Recipe> saved = [];
-        store.Apply(s => new() { Recipes = saved = [.. recipes.Select(r => ToRecipe(s, r))] });
-        return saved.Select(r => new RecipeSummary(r.Id, r.Name, r.Portions, r.Minutes, r.KcalPerPortion)).ToList();
+        var next = store.Apply(s => new() { Recipes = saved = [.. recipes.Select(r => ToRecipe(s, r))] });
+        return new RecipesSaved([.. saved.Select(r => new RecipeSummary(r.Id, r.Name, r.Portions, r.Minutes, r.KcalPerPortion))],
+            [.. Ingredients.Of(next, saved.SelectMany(r => r.Ingredients)).Where(i => !i.IsClear).Select(IngredientView.Of)]);
     });
 
     [McpServerTool(Name = "archive_recipe", Destructive = true), Description("Takes a recipe off the recipe list. Plans that use it keep it.")]
@@ -192,16 +218,40 @@ public sealed class McpTools(Store store)
         return List(store.ApplyMarks([.. items.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => Shopping.AddManual(day, i, DateTimeOffset.UtcNow))]), day);
     });
 
-    [McpServerTool(Name = "set_dont_buy", Destructive = false), Description("Marks ingredients that are never bought, such as water, or takes the mark off. They stay in the recipes but are left off every shopping list. Returns everything that is marked.")]
-    public IReadOnlyList<string> SetDontBuy(
-        [Description("Ingredient names exactly as written in the recipes. Upper and lower case do not matter. 'Water' does not cover 'water or stock'.")] IReadOnlyList<string> names,
-        [Description("False puts them back on the shopping lists.")] bool dontBuy = true) =>
-        Guard(() => store.Apply(_ => dontBuy ? new() { DontBuy = names } : new() { BuyAgain = names }).DontBuy);
+    [McpServerTool(Name = "get_ingredients", ReadOnly = true), Description("Lists every ingredient in the recipes and the plan by name, how it is sold, and whether it is never bought. Look here before writing a recipe, to use the names that are already there.")]
+    public IReadOnlyList<IngredientView> GetIngredients([Description("Only those that still have something to do.")] bool onlyToDo = false) =>
+        [.. Ingredients.Used(store.State).Where(i => !onlyToDo || !i.IsClear).Select(IngredientView.Of)];
+
+    [McpServerTool(Name = "set_ingredients", Destructive = true), Description("Saves how ingredients are sold in shops, or marks them as never bought. Applies to every recipe that uses the name. Returns what still has something to do.")]
+    public IngredientsSaved SetIngredients(
+        IReadOnlyList<IngredientShopInput> ingredients,
+        [Description("Sizes the user set in the app are kept, unless this is true. Only when the user asks for it.")] bool replaceUserSizes = false) => Guard(() =>
+    {
+        List<string> kept = [];
+        var next = store.Apply(s =>
+        {
+            kept = [.. ingredients.Where(i => HasShop(i) && !replaceUserSizes && s.ShopItem(i.Name) is { ByHand: true }).Select(i => i.Name)];
+            return new()
+            {
+                DontBuy = [.. ingredients.Where(i => i.DontBuy is true).Select(i => i.Name)],
+                BuyAgain = [.. ingredients.Where(i => i.DontBuy is false).Select(i => i.Name)],
+                ShopItems = [.. ingredients.Where(i => HasShop(i) && !kept.Contains(i.Name)).Select(i => new ShopItem
+                {
+                    Name = i.Name, Unit = i.SoldIn ?? "", Sizes = i.Sizes ?? [],
+                    Measures = [.. (i.Measures ?? []).Select(m => new Measure { Unit = m.Unit, Amount = m.Amount, In = m.In })],
+                })],
+            };
+        });
+        var names = ingredients.Select(i => i.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new IngredientsSaved(kept, [.. Ingredients.Used(next).Where(i => !i.IsClear && names.Contains(i.Name)).Select(IngredientView.Of)]);
+    });
+
+    static bool HasShop(IngredientShopInput i) => i.SoldIn is not null || i.Sizes is { Count: > 0 };
 
     static ShoppingDay Day(PlanState s, DateOnly date) => s.ShoppingDays.FirstOrDefault(d => d.Date == date) ?? throw new PlanException($"{date:yyyy-MM-dd} is not a shopping day.");
 
     static ShoppingView List(PlanState s, ShoppingDay day) =>
-        new(day.Date, Shopping.NextShop(s, day), [.. Shopping.List(s, day).Select(l => new ShoppingItemView(l.Name, Amounts.Format(l.Amount, l.Unit), l.Why, l.Checked))], s.DontBuy);
+        new(day.Date, Shopping.NextShop(s, day), [.. Shopping.List(s, day).Select(l => new ShoppingItemView(l.Name, l.Text, l.Exact == "" ? null : l.Exact, l.Why, l.Checked))]);
 
     static PlanView View(PlanState s, DateOnly from, DateOnly to)
     {
@@ -210,7 +260,8 @@ public sealed class McpTools(Store store)
             [.. s.Cookings.Where(c => In(c.Date)).OrderBy(c => c.Date)],
             [.. s.Meals.Where(m => In(m.Date)).OrderBy(m => m.Date).ThenBy(m => m.Slot)],
             [.. s.ShoppingDays.Select(d => d.Date).Where(In).Order()],
-            [.. PlanCheck.Problems(s).Where(p => In(p.Date)).Select(p => new ProblemView(p.Date, p.Slot, p.Text))]);
+            [.. PlanCheck.Problems(s).Where(p => In(p.Date)).Select(p => new ProblemView(p.Date, p.Slot, p.Text))],
+            [.. Ingredients.Used(s, from, to).Where(i => !i.IsClear).Select(IngredientView.Of)]);
     }
 
     static Recipe ToRecipe(PlanState s, RecipeInput r)
