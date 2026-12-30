@@ -30,9 +30,10 @@ def awake_after(seconds):
     return "mWakefulness=Awake" in shell("dumpsys", "power")
 
 
-tap("Address of the server")
+# The text boxes go by their examples. The labels above them do nothing when tapped.
+tap("https://server.example.ts.net:8443")
 shell("input", "text", "http://127.0.0.1:8080")
-tap("Code")
+tap("ABCD-EFGH")
 shell("input", "text", sys.argv[1])
 shell("input", "keyevent", "111")
 tap("Connect")
