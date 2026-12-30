@@ -47,6 +47,7 @@ sealed class RecipePage(Guid id, int? planned = null) : Page
 
     Recipe? Recipe => Plan.Recipe(id);
     public override string Title => Recipe?.Name ?? "Recipe";
+    public override bool KeepsScreenOn => true;
     public override string Subtitle => Recipe is { } r ? Ui.Join(Ui.Minutes(r.Minutes), r.KcalPerPortion is { } k ? $"{k} kcal a portion" : "") : "";
 
     public override Control Body()

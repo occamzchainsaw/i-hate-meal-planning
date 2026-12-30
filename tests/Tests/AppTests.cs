@@ -32,6 +32,8 @@ public sealed class AppTests : IAsyncLifetime
         public string? Newer;
         public Task<string?> CheckForUpdateAsync() => Task.FromResult(Newer);
         public Task InstallUpdateAsync(Action<int> progress) => Task.CompletedTask;
+        public bool ScreenStaysOn;
+        public void KeepScreenOn(bool on) => ScreenStaysOn = on;
     }
 
     /// <summary>Lets a test pull the plug.</summary>
@@ -467,6 +469,24 @@ public sealed class AppTests : IAsyncLifetime
         Assert.True(Light(Of(_shell.Background)) > 0.8);
         await Click("System");
         Assert.Equal(Colours.System, new AppModel(Path.Combine(_dir, "app")).Colours);
+    });
+
+    [Fact]
+    public Task Keeps_the_screen_on_only_while_a_recipe_is_open() => Run(async () =>
+    {
+        Fill();
+        await Start();
+        Assert.False(_platform.ScreenStaysOn);
+        await Click("Recipes");
+        Assert.False(_platform.ScreenStaysOn);
+        await Click(Curry.Name);
+        Assert.True(_platform.ScreenStaysOn);
+        await Click("Change recipe");
+        Assert.False(_platform.ScreenStaysOn);
+        await Click("Cancel");
+        Assert.True(_platform.ScreenStaysOn);
+        await Click("Back");
+        Assert.False(_platform.ScreenStaysOn);
     });
 
     [Fact]

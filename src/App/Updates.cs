@@ -15,6 +15,8 @@ public interface IPlatform
     Task<string?> CheckForUpdateAsync();
     /// <summary>Downloads and installs the version found by the last check.</summary>
     Task InstallUpdateAsync(Action<int> progress);
+    /// <summary>Stops the phone from switching its screen off while the app is open. Does nothing on a computer.</summary>
+    void KeepScreenOn(bool on) { }
 }
 
 public static class Updates

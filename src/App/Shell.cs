@@ -38,6 +38,8 @@ abstract class Page
     public virtual bool Typing => false;
     /// <summary>Uses the whole window on a computer.</summary>
     public virtual bool FullWidth => false;
+    /// <summary>For pages that are read without touching the phone.</summary>
+    public virtual bool KeepsScreenOn => false;
 
     protected void Redraw() => Shell.Draw();
     protected void Open(Page page) => Shell.Push(page);
@@ -181,6 +183,7 @@ sealed class Shell : UserControl
         if (!_pages.TryPeek(out var page)) return;
         if (page.Shown && ReferenceEquals(_scroll.Tag, page)) page.Offset = _scroll.Offset;
 
+        _platform.KeepScreenOn(page.KeepsScreenOn);
         var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as TextBox;
         var body = page.Body();
         body.Margin = new(16);

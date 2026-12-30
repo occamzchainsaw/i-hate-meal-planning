@@ -1,6 +1,7 @@
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.OS;
 using Android.Runtime;
 using Android.Views;
 using Avalonia;
@@ -11,7 +12,23 @@ namespace MealPlanning.Droid;
 
 [Activity(Theme = "@style/AppTheme", MainLauncher = true, Exported = true, LaunchMode = LaunchMode.SingleTask, WindowSoftInputMode = SoftInput.AdjustResize,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.UiMode | ConfigChanges.Density | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden)]
-public class MainActivity : AvaloniaMainActivity;
+public class MainActivity : AvaloniaMainActivity
+{
+    /// <summary>The one on the screen. Android can throw it away and make a new one.</summary>
+    internal static MainActivity? Current { get; private set; }
+
+    protected override void OnCreate(Bundle? savedInstanceState)
+    {
+        Current = this;
+        base.OnCreate(savedInstanceState);
+    }
+
+    protected override void OnDestroy()
+    {
+        if (Current == this) Current = null;
+        base.OnDestroy();
+    }
+}
 
 [Application]
 public class MainApplication(nint handle, JniHandleOwnership transfer) : AvaloniaAndroidApplication<App.App>(handle, transfer)
@@ -35,6 +52,12 @@ sealed class AndroidPlatform(Context context) : IPlatform
     string? _apk;
 
     public string DataDir => context.FilesDir!.AbsolutePath;
+
+    public void KeepScreenOn(bool on)
+    {
+        if (on) MainActivity.Current?.Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
+        else MainActivity.Current?.Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);
+    }
 
     public async Task<string?> CheckForUpdateAsync()
     {
