@@ -18,7 +18,7 @@ static class Ui
     /// <summary>Text and lines, and what is behind them. Accent is for selected things, with OnAccent on top of it.</summary>
     public static readonly IBrush Ink = Paint("#16202B", "#E1E7ED"), Muted = Paint("#4A5866", "#A3B0BD"), Ground = Paint("#EEF1F4", "#11161C"), Line = Paint("#CFD6DD", "#38434F"),
         Surface = Paint(LightSurface, DarkSurface), Blue = Paint("#1B4B82", "#8DBBEC"), Tint = Paint("#DCE8F5", "#1D3248"), Accent = Paint("#1B4B82", "#22558F"), OnAccent = Paint("#FFFFFF", "#EDF3F9"),
-        Warn = Paint("#FFE9C7", "#46310F"), WarnInk = Paint("#7A3E00", "#FFCF8A");
+        Warn = Paint("#FFE9C7", "#46310F"), WarnInk = Paint("#7A3E00", "#FFCF8A"), Marked = Paint("#B5D3F2", "#27496E");
 
     static SolidColorBrush Paint(string light, string dark)
     {

@@ -522,6 +522,115 @@ public sealed class AppTests : IAsyncLifetime
         await Picture("at-home-wide");
     });
 
+    [Theory]
+    [InlineData("See https://example.com/soup?x=1, it is good.", "https://example.com/soup?x=1")]
+    [InlineData("(from http://example.com/a_(b))", "http://example.com/a_(b)")]
+    [InlineData("[Soup](https://example.com/soup) and www.example.org.", "https://example.com/soup", "https://www.example.org/")]
+    [InlineData("example.com/soup\nhttps://example.com/x", "https://example.com/soup", "https://example.com/x")]
+    [InlineData("1/2 cup, 1.5/2 or so. Write to me@example.com/x. e.g. nothing, file://x.y/z, https://")]
+    public void Finds_links_in_text(string text, params string[] links) => Assert.Equal(links, Links.Find(text).Select(l => l.Address.AbsoluteUri));
+
+    [Fact]
+    public Task Opens_links_in_recipe_notes() => Run(async () =>
+    {
+        Fill();
+        const string notes = "From https://example.com/curry-with-a-rather-long-name/and-something-behind-it and\nwww.example.org. Less salt next time.";
+        _store.Apply(new ChangeSet { Recipes = [Curry with { Notes = notes, Steps = [] }] });
+        await Start();
+        var opened = new List<string>();
+        var works = true;
+        Shell.Browser = (_, address) => { opened.Add(address.AbsoluteUri); return Task.FromResult(works); };
+        await Click("Recipes");
+        await Click(Curry.Name);
+        await Picture("links");
+        var text = All<NotesText>().Single();
+
+        Point At(string what) => All<NotesText>().Single() is var t ? t.TranslatePoint(t.TextLayout.HitTestTextPosition(notes.IndexOf(what, StringComparison.Ordinal) + 2).Center, _window)!.Value : default;
+        async Task Tap(string what, bool mouse)
+        {
+            var at = At(what);
+            if (mouse)
+            {
+                _window.MouseMove(at);
+                _window.MouseDown(at, Avalonia.Input.MouseButton.Left);
+                _window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+            }
+            else
+            {
+                var finger = _window.TouchBegin(at);
+                _window.TouchEnd(finger, at);
+            }
+            await Settle();
+        }
+        await Tap("From", true);
+        await Tap("Less salt", false);
+        Assert.Empty(opened);
+        await Tap("https", true);
+        // The long one goes on in the next line.
+        await Tap("behind-it", false);
+        await Tap("www", false);
+        Assert.Equal(["https://example.com/curry-with-a-rather-long-name/and-something-behind-it", "https://example.com/curry-with-a-rather-long-name/and-something-behind-it", "https://www.example.org/"], opened);
+
+        // Copying. The menu is the text's own, so it is not in Ui.LastMenu.
+        async Task<string?> Copied()
+        {
+            var menu = (MenuFlyout)All<NotesText>().Single().ContextFlyout!;
+            Assert.True(menu.IsOpen);
+            ((MenuItem)menu.Items[0]!).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            menu.Hide();
+            await Settle();
+            return await Avalonia.Input.Platform.ClipboardExtensions.TryGetTextAsync(_window.Clipboard!);
+        }
+        async Task<string?> Hold(string what, string? dragTo = null)
+        {
+            var finger = _window.TouchBegin(At(what));
+            await Until(() => text.SelectedText != "");
+            if (dragTo is not null)
+                for (var i = 1; i <= 5; i++) _window.TouchMove(finger, At(what) + (At(dragTo) - At(what)) * i / 5);
+            if (dragTo is not null) await Picture("selected");
+            _window.TouchEnd(finger, At(dragTo ?? what));
+            await Settle();
+            return await Copied();
+        }
+        opened.Clear();
+        Assert.Equal("https://example.com/curry-with-a-rather-long-name/and-something-behind-it", await Hold("behind-it"));
+        Assert.Equal("Less salt next", await Hold("Less", "next"));
+        Assert.Equal("www.example.org. Less salt", await Hold("salt", "www"));
+
+        _window.MouseDown(At("Less") - new Point(2, 0), Avalonia.Input.MouseButton.Left);
+        _window.MouseMove(At("next"), Avalonia.Input.RawInputModifiers.LeftMouseButton);
+        _window.MouseUp(At("next"), Avalonia.Input.MouseButton.Left);
+        Assert.Contains("salt", text.SelectedText);
+        _window.MouseDown(At("www"), Avalonia.Input.MouseButton.Left);
+        _window.MouseUp(At("www"), Avalonia.Input.MouseButton.Left);
+        Assert.Equal(["https://www.example.org/"], opened);
+        _window.MouseDown(At("www"), Avalonia.Input.MouseButton.Right);
+        _window.MouseUp(At("www"), Avalonia.Input.MouseButton.Right);
+        await Settle();
+        Assert.Equal("www.example.org", await Copied());
+
+        // The page still scrolls when the finger starts on the notes.
+        _window.Height = 500;
+        await Settle();
+        var view = All<ScrollViewer>().First(v => v.Tag is RecipePage);
+        view.Offset = new(0, 40);
+        await Settle();
+        var (before, from) = (view.Offset.Y, At("From"));
+        var swipe = _window.TouchBegin(from);
+        for (var i = 1; i <= 6; i++) _window.TouchMove(swipe, from + new Point(0, 5 * i));
+        _window.TouchEnd(swipe, from + new Point(0, 30));
+        await Settle();
+        Assert.True(view.Offset.Y < before - 5, $"{before} to {view.Offset.Y}");
+        Assert.Equal("", text.SelectedText);
+        Assert.Single(opened);
+
+        works = false;
+        view.Offset = new(0, 1e6);
+        await Settle();
+        await Tap("www", true);
+        Assert.True(Sees("The link could not be opened"));
+    });
+
     [Fact]
     public Task Keeps_the_screen_on_only_while_a_recipe_is_open() => Run(async () =>
     {

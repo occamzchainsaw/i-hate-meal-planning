@@ -141,6 +141,17 @@ sealed class Shell : UserControl
 
     public void GoHome() => GoTo(Home());
 
+    /// <summary>Opens the browser. The tests put something else here.</summary>
+    public static Func<TopLevel, Uri, Task<bool>> Browser { get; set; } = (top, address) => top.Launcher.LaunchUriAsync(address);
+
+    public async void OpenLink(Uri address)
+    {
+        var opened = false;
+        try { opened = _top is not null && await Browser(_top, address); }
+        catch (Exception) { }
+        if (!opened) Model.Say("The link could not be opened: " + address);
+    }
+
     public void Push(Page page)
     {
         if (_pages.TryPeek(out var current)) current.Offset = _scroll.Offset;

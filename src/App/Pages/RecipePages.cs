@@ -85,7 +85,7 @@ sealed class RecipePage(Guid id, int? planned = null) : Page
         if (r.Notes != "")
         {
             page.Children.Add(Ui.Heading("Notes"));
-            page.Children.Add(Ui.Card(Ui.Text(r.Notes)));
+            page.Children.Add(Ui.Card(new NotesText(r.Notes, Shell.OpenLink)));
         }
         return page;
     }
