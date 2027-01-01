@@ -25,6 +25,9 @@ public static class PlanChanges
                 ? state.ShopItems
                 : [.. state.ShopItems.Where(i => !c.ShopItems.Select(n => n.Name).Concat(c.DeleteShopItems).Any(n => n.Trim().Equals(i.Name, StringComparison.OrdinalIgnoreCase))),
                     .. c.ShopItems.Select(i => i.Tidy())],
+            Home = c.Home.Count == 0
+                ? state.Home
+                : [.. state.Home.Where(i => !c.Home.Any(n => n.Name.Trim().Equals(i.Name, StringComparison.OrdinalIgnoreCase))), .. c.Home.Select(i => i with { Name = i.Name.Trim() })],
         };
         Validate(next, c);
         return next;
@@ -91,6 +94,13 @@ public static class PlanChanges
             Require(i.Measures.All(m => m.Amount > 0), $"{i.Name}: a measure must be above zero.");
         }
         Require(c.ShopItems.Select(i => i.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == c.ShopItems.Count, "The same ingredient has two shop sizes in one change.");
+
+        foreach (var i in c.Home)
+        {
+            Require(!string.IsNullOrWhiteSpace(i.Name), "Something you have at home needs a name.");
+            Require(i.Amounts.All(a => a.Amount is null or > 0), $"{i.Name}: the amount must be above zero.");
+        }
+        Require(c.Home.Select(i => i.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == c.Home.Count, "The same ingredient is counted twice in one change.");
 
         var items = next.Cookings.SelectMany(k => k.Items).Select(i => i.Id).ToList();
         Require(items.Distinct().Count() == items.Count, "Two cooked items have the same id.");

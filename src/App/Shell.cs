@@ -23,9 +23,10 @@ abstract class Page
 
     protected AppModel Model => Shell.Model;
     protected PlanState Plan => Shell.Model.Plan;
-    /// <summary>The tests set their own day.</summary>
-    public static Func<DateOnly> Clock { get; set; } = () => DateOnly.FromDateTime(DateTime.Now);
-    protected static DateOnly Today => Clock();
+    /// <summary>The tests set their own time.</summary>
+    public static Func<DateTime> Clock { get; set; } = () => DateTime.Now;
+    protected static DateOnly Today => DateOnly.FromDateTime(Clock());
+    protected static DateTimeOffset Now => new(Clock());
 
     public abstract string Title { get; }
     public virtual string Subtitle => "";

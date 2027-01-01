@@ -1,5 +1,8 @@
 using MealPlanning.Core;
 
+// One after another: some tests measure real time, and two servers could pick the same free port.
+[assembly: Xunit.CollectionBehavior(DisableTestParallelization = true)]
+
 namespace MealPlanning.Tests;
 
 /// <summary>A small plan: shop and cook on Wednesday, eat until Friday, shop again on Saturday.</summary>

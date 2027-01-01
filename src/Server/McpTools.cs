@@ -58,7 +58,13 @@ public sealed record MealInput(DateOnly Date, MealSlot Slot, IReadOnlyList<MealP
 
 public sealed record RecipeSummary(Guid Id, string Name, int Portions, int? Minutes, int? KcalPerPortion);
 public sealed record PlanView(DateOnly From, DateOnly To, IReadOnlyList<Cooking> Cookings, IReadOnlyList<Meal> Meals, IReadOnlyList<DateOnly> ShoppingDays, IReadOnlyList<ProblemView> Problems,
-    [property: Description("Ingredients used here that need set_ingredients.")] IReadOnlyList<IngredientView> IngredientsToDo);
+    [property: Description("Ingredients used here that need set_ingredients.")] IReadOnlyList<IngredientView> IngredientsToDo,
+    [property: Description("What should be at home when this range starts, or now if it has started.")] IReadOnlyList<HomeView> AtHome);
+public sealed record HomeView(string Name, [property: Description("An estimate. 'Have it' if the amount is not known.")] string Amount, [property: Description("The oldest of it has been there since then.")] DateOnly Since);
+public sealed record HomeInput(
+    [property: Description("The name the recipes use, if they use it.")] string Name,
+    [property: Description("What is there now, in total. Leave out if it is there but the amount does not matter, as with salt. 0 if it is gone.")] decimal? Amount = null,
+    [property: Description("g, kg, ml, l, tbsp, tsp, or empty for a count.")] string? Unit = null);
 public sealed record RecipesSaved(IReadOnlyList<RecipeSummary> Recipes, [property: Description("Ingredients in these recipes that need set_ingredients.")] IReadOnlyList<IngredientView> IngredientsToDo);
 public sealed record IngredientsSaved([property: Description("Left as they were, because the user set their sizes.")] IReadOnlyList<string> KeptAsUserSet, IReadOnlyList<IngredientView> StillToDo);
 public sealed record IngredientView(string Name, [property: Description("The units the recipes and the plan use for it.")] IReadOnlyList<string> Units, ShopItem? Shop, bool DontBuy, string? ToDo)
@@ -70,7 +76,8 @@ public sealed record IngredientView(string Name, [property: Description("The uni
     static string Unit(string u) => u == "" ? "pieces" : u;
 }
 public sealed record ProblemView(DateOnly Date, MealSlot? Slot, string Problem);
-public sealed record ShoppingView(DateOnly Date, DateOnly? NextShoppingDay, IReadOnlyList<ShoppingItemView> Items);
+public sealed record ShoppingView(DateOnly Date, DateOnly? NextShoppingDay, IReadOnlyList<ShoppingItemView> Items, [property: Description("Needed, but there should be enough of it at home.")] IReadOnlyList<HomeCoverView> AtHome);
+public sealed record HomeCoverView(string Name, string Have, string? Needed, string For);
 public sealed record ShoppingItemView(string Name, [property: Description("What to buy, in sizes the shop sells if those are known.")] string Buy, [property: Description("What the plan needs, if that is less.")] string? Needed, string For, bool InBasket);
 
 [McpServerToolType]
@@ -81,6 +88,10 @@ public sealed class McpTools(Store store)
         and meals on that day or later use them up. Quick recipes are made when they are eaten. Shopping days are part of
         the plan: each list is worked out from the plan and covers everything until the next shopping day, so never add
         recipe ingredients to a list by hand.
+        Every time the user asks you to plan meals, first show them what get_plan returns as being at home, ask whether the amounts
+        are right, and wait for the answer. They are estimates: what was ticked off on a shopping list is added, and what the plan
+        cooks and eats is taken off by itself. Correct them with set_at_home. Then plan meals that use up what is there, first what
+        spoils soonest. The shopping list leaves out what is at home.
         To plan a week, call get_recipes and get_plan, then save the whole week with one save_plan call. It is saved completely
         or not at all. Read the problems it returns: they show meals without food and portions without a meal.
         The list rounds amounts up to what shops sell. For that it has to know, once for each ingredient name, how the thing is
@@ -119,10 +130,10 @@ public sealed class McpTools(Store store)
         return $"{name} is off the list.";
     });
 
-    [McpServerTool(Name = "get_plan", ReadOnly = true), Description("Returns the cooking sessions, meals and shopping days in a range of dates, and the problems in it.")]
+    [McpServerTool(Name = "get_plan", ReadOnly = true), Description("Returns the cooking sessions, meals and shopping days in a range of dates, the problems in it, and what is at home.")]
     public PlanView GetPlan(DateOnly from, DateOnly to) => View(store.State, from, to);
 
-    [McpServerTool(Name = "save_plan", Destructive = true), Description("Replaces everything planned from one date to another, both included: cooking sessions, meals and shopping days. Anything in the range that you leave out is removed. New recipes can be saved in the same call. Saved completely or not at all.")]
+    [McpServerTool(Name = "save_plan", Destructive = true), Description("Ask the user whether the amounts at home are right before you plan meals. Replaces everything planned from one date to another, both included: cooking sessions, meals and shopping days. Anything in the range that you leave out is removed. New recipes can be saved in the same call. Saved completely or not at all.")]
     public PlanView SavePlan(DateOnly from, DateOnly to, IReadOnlyList<CookingInput> cookings, IReadOnlyList<MealInput> meals, IReadOnlyList<DateOnly> shoppingDays, IReadOnlyList<RecipeInput>? newRecipes = null) => Guard(() =>
     {
         bool In(DateOnly d) => d >= from && d <= to;
@@ -215,8 +226,23 @@ public sealed class McpTools(Store store)
     public ShoppingView AddToShoppingList(DateOnly date, IReadOnlyList<string> items) => Guard(() =>
     {
         var day = Day(store.State, date);
-        return List(store.ApplyMarks([.. items.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => Shopping.AddManual(day, i, DateTimeOffset.UtcNow))]), day);
+        return List(store.ApplyMarks([.. items.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => Shopping.AddManual(day, i, Home.Now(store.State)))]), day);
     });
+
+    [McpServerTool(Name = "get_at_home", ReadOnly = true), Description("Returns what is at home now: an estimate from the last count, the ticks on the shopping lists and the plan.")]
+    public IReadOnlyList<HomeView> GetAtHome() => AtHome(store.State, Home.Now(store.State).DateTime);
+
+    [McpServerTool(Name = "set_at_home", Destructive = true), Description("Saves what the user says they have. Each amount replaces the estimate for that ingredient; all others stay as they are. Returns everything that is at home. Do not take off what the plan uses, that happens by itself.")]
+    public IReadOnlyList<HomeView> SetAtHome(IReadOnlyList<HomeInput> items) => Guard(() =>
+    {
+        var next = store.Apply(s => new()
+        {
+            Home = [.. items.Select(i => Home.Count(s, i.Name, i.Amount == 0 ? [] : [new(i.Amount, i.Amount is null ? "" : i.Unit ?? "")], Home.Now(s)))],
+        });
+        return AtHome(next, Home.Now(next).DateTime);
+    });
+
+    static IReadOnlyList<HomeView> AtHome(PlanState s, DateTime time) => [.. new Home(s).At(time).Select(h => new HomeView(h.Name, h.Text, h.Since))];
 
     [McpServerTool(Name = "get_ingredients", ReadOnly = true), Description("Lists every ingredient in the recipes and the plan by name, how it is sold, and whether it is never bought. Look here before writing a recipe, to use the names that are already there.")]
     public IReadOnlyList<IngredientView> GetIngredients([Description("Only those that still have something to do.")] bool onlyToDo = false) =>
@@ -251,7 +277,8 @@ public sealed class McpTools(Store store)
     static ShoppingDay Day(PlanState s, DateOnly date) => s.ShoppingDays.FirstOrDefault(d => d.Date == date) ?? throw new PlanException($"{date:yyyy-MM-dd} is not a shopping day.");
 
     static ShoppingView List(PlanState s, ShoppingDay day) =>
-        new(day.Date, Shopping.NextShop(s, day), [.. Shopping.List(s, day).Select(l => new ShoppingItemView(l.Name, l.Text, l.Exact == "" ? null : l.Exact, l.Why, l.Checked))]);
+        new(day.Date, Shopping.NextShop(s, day), [.. Shopping.List(s, day).Where(l => !l.AtHome).Select(l => new ShoppingItemView(l.Name, l.Text, l.Exact == "" ? null : l.Exact, l.Why, l.Checked))],
+            [.. Shopping.List(s, day).Where(l => l.AtHome).Select(l => new HomeCoverView(l.Name, l.Home, l.Exact == "" ? null : l.Exact, l.Why))]);
 
     static PlanView View(PlanState s, DateOnly from, DateOnly to)
     {
@@ -261,7 +288,8 @@ public sealed class McpTools(Store store)
             [.. s.Meals.Where(m => In(m.Date)).OrderBy(m => m.Date).ThenBy(m => m.Slot)],
             [.. s.ShoppingDays.Select(d => d.Date).Where(In).Order()],
             [.. PlanCheck.Problems(s).Where(p => In(p.Date)).Select(p => new ProblemView(p.Date, p.Slot, p.Text))],
-            [.. Ingredients.Used(s, from, to).Where(i => !i.IsClear).Select(IngredientView.Of)]);
+            [.. Ingredients.Used(s, from, to).Where(i => !i.IsClear).Select(IngredientView.Of)],
+            AtHome(s, new[] { Home.Now(s).DateTime, from.ToDateTime(default) }.Max()));
     }
 
     static Recipe ToRecipe(PlanState s, RecipeInput r)

@@ -119,9 +119,12 @@ public static class Ingredients
         var recipes = from is null && to is null
             ? state.Recipes.Where(r => !r.Archived)
             : cooked.Select(i => i.RecipeId).Concat(eaten.Where(p => p.Kind == PartKind.Quick).Select(p => p.RecipeId)).Distinct().Select(state.Recipe).OfType<Recipe>();
-        return Of(state, recipes.SelectMany(r => r.Ingredients)
+        List<Ingredient> used = [.. recipes.SelectMany(r => r.Ingredients)
             .Concat(cooked.Where(i => i.RecipeId is null).Select(i => new Ingredient(i.Name, i.AmountPerPortion, i.Unit)))
-            .Concat(eaten.Where(p => p.Kind == PartKind.Item).Select(p => new Ingredient(p.Name, p.Amount, p.Unit))));
+            .Concat(eaten.Where(p => p.Kind == PartKind.Item).Select(p => new Ingredient(p.Name, p.Amount, p.Unit)))];
+        // What is at home can only be taken off if its unit fits too.
+        var names = used.Select(i => i.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return Of(state, used.Concat(state.Home.Where(h => names.Contains(h.Name)).SelectMany(h => h.Amounts.Select(a => new Ingredient(h.Name, a.Amount, a.Unit)))));
     }
 
     public static IReadOnlyList<IngredientUse> Of(PlanState state, IEnumerable<Ingredient> ingredients) =>

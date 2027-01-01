@@ -51,7 +51,7 @@ sealed class ShoppingPage(Guid? dayId) : Page
         if (Day is not { } day) return Ui.Text("No shopping day yet. Add one to a day on the plan.", color: Ui.Muted);
         var lines = Shopping.List(Plan, day);
         var page = Ui.Column(12);
-        var open = lines.Where(l => !l.Checked).ToList();
+        var open = lines.Where(l => !l.Checked && !l.AtHome).ToList();
         if (open.Count > 0) page.Children.Add(Ui.Rows(open.Select(l => Row(day, l))));
         else page.Children.Add(Ui.Text(lines.Count == 0 ? "Nothing to buy." : "You have everything.", color: Ui.Muted));
         if (lines.Any(l => l.Checked))
@@ -59,6 +59,12 @@ sealed class ShoppingPage(Guid? dayId) : Page
             page.Children.Add(Ui.Heading("In the basket"));
             page.Children.Add(Ui.Rows(lines.Where(l => l.Checked).Select(l => Row(day, l))));
         }
+        if (lines.Any(l => l.AtHome))
+        {
+            page.Children.Add(Ui.Heading("You should have"));
+            page.Children.Add(Ui.Rows(lines.Where(l => l.AtHome).Select(HomeRow)));
+        }
+        page.Children.Add(Ui.Secondary("What you have at home", () => Open(new HomePage())));
         page.Children.Add(Ui.Secondary("Things you never buy", () => Open(new DontBuyPage())));
         page.Children.Add(Ui.Confirm("Remove this shopping day", "Really remove? Its ticks and your own items go too.", () => Save(_ => new() { DeleteShoppingDays = [day.Id] }, () => { _day = null; Redraw(); })));
         return page;
@@ -75,12 +81,12 @@ sealed class ShoppingPage(Guid? dayId) : Page
         };
         var name = Ui.Text(line.Name, color: color, weight: line.Checked ? FontWeight.Normal : FontWeight.SemiBold);
         if (line.Checked) name.TextDecorations = TextDecorations.Strikethrough;
-        var text = Ui.Column(0, name, line.Checked ? null : Ui.Small(line.Exact == "" ? line.Why : $"Needs {line.Exact}. {line.Why}"));
+        var text = Ui.Column(0, name, line.Checked ? null : Ui.Small(line.Exact == "" ? line.Why : $"Needs {line.Exact}{(line.Home == "" ? "" : $", you have {line.Home}")}. {line.Why}"));
         text.VerticalAlignment = VerticalAlignment.Center;
         var content = new DockPanel { HorizontalSpacing = 12 };
         DockPanel.SetDock(box, Dock.Left);
         content.Children.AddRange([box, Ui.Fill(text, Ui.Text(line.Text, color: color))]);
-        var tick = Ui.Plain(content, () => Model.Mark(Shopping.Tick(Plan, day, line, !line.Checked, DateTimeOffset.UtcNow)), $"{line.Name} {line.Text}, {(line.Checked ? "in the basket" : "to buy")}");
+        var tick = Ui.Plain(content, () => Model.Mark(Shopping.Tick(Plan, day, line, !line.Checked, Now)), $"{line.Name} {line.Text}, {(line.Checked ? "in the basket" : "to buy")}");
         tick.CornerRadius = default;
         tick.MinHeight = 48;
 
@@ -88,9 +94,19 @@ sealed class ShoppingPage(Guid? dayId) : Page
         more.Click += (_, _) => Ui.Menu(more, [
             .. line.Manual ? [] : new (string, Action)[] { ("Change amount", () => { _editing = line.Key; _amount.Text = line.Total?.ToString("0.##") ?? ""; Redraw(); }) },
             .. line.Manual ? [] : new (string, Action)[] { ("Shop sizes", () => Open(new ShopSizePage(line.Name))), ("Never buy this", () => Save(_ => new() { DontBuy = [line.Name] })) },
-            ("Remove from list", () => Model.Mark(Shopping.Remove(Plan, day, line, DateTimeOffset.UtcNow)))]);
+            ("Remove from list", () => Model.Mark(Shopping.Remove(Plan, day, line, Now)))]);
         var row = Ui.Fill(tick, more);
         row.HorizontalSpacing = 0;
+        return row;
+    }
+
+    /// <summary>Nothing to buy, but worth a look before leaving. Tapping it corrects the amount.</summary>
+    Control HomeRow(ShoppingLine line)
+    {
+        var text = Ui.Column(0, Ui.Text(line.Name, weight: FontWeight.SemiBold), Ui.Small(line.Exact == "" ? line.Why : $"Needs {line.Exact}. {line.Why}"));
+        var row = Ui.Plain(Ui.Fill(text, Ui.Text(line.Home)), () => Open(new HomePage(line.Name)), $"{line.Name}, {line.Home} at home. Correct it");
+        row.CornerRadius = default;
+        row.MinHeight = 48;
         return row;
     }
 
@@ -103,7 +119,7 @@ sealed class ShoppingPage(Guid? dayId) : Page
             if (decimal.TryParse(_amount.Text?.Replace(',', '.'), out var amount) && amount > 0)
             {
                 _editing = null;
-                Model.Mark(Shopping.SetAmount(Plan, day, line, amount, DateTimeOffset.UtcNow));
+                Model.Mark(Shopping.SetAmount(Plan, day, line, amount, Now));
             }
             else _amount.Focus();
         }, $"Save the amount of {line.Name}"));
@@ -130,7 +146,7 @@ sealed class ShoppingPage(Guid? dayId) : Page
         if (Day is not { } day || string.IsNullOrWhiteSpace(_new.Text)) return;
         var name = _new.Text;
         _new.Text = "";
-        Model.Mark(Shopping.AddManual(day, name, DateTimeOffset.UtcNow));
+        Model.Mark(Shopping.AddManual(day, name, Now));
         _new.Focus();
     }
 }
@@ -213,10 +229,10 @@ sealed class ShopSizePage(string name) : Page
     static Measure? Weight(ShopItem? item) => item?.Measures.FirstOrDefault(m => m.Unit == "" && Amounts.Base(m.In).Unit is "g" or "ml");
 
     /// <summary>Reads "500 ml" or "6". Null if it is something else.</summary>
-    static (decimal Amount, string Unit)? Read(string text)
+    public static (decimal Amount, string Unit)? Read(string text, IEnumerable<string>? knownUnits = null)
     {
         // The same reading as for ingredients, which needs a name behind the amount.
-        if (IngredientLine.Parse(text + " x") is not { Amount: { } amount, Name: "x" } read) return null;
+        if (IngredientLine.Parse(text + " x", knownUnits) is not { Amount: { } amount, Name: "x" } read) return null;
         var (factor, unit) = Amounts.Base(read.Unit);
         return (amount * factor, unit);
     }
@@ -224,7 +240,7 @@ sealed class ShopSizePage(string name) : Page
     void Store()
     {
         var old = Plan.ShopItem(name);
-        var sizes = (_sizes!.Text ?? "").Split('\n').Select(l => l.Trim()).Where(l => l != "").Select(Read).ToList();
+        var sizes = (_sizes!.Text ?? "").Split('\n').Select(l => l.Trim()).Where(l => l != "").Select(l => Read(l)).ToList();
         (decimal Amount, string Unit)? weight = string.IsNullOrWhiteSpace(_weight!.Text) ? null : Read(_weight.Text);
         _error = sizes.Contains(null) ? "Write each size like 500 ml, 1 kg or 6."
             : sizes.Select(s => s!.Value.Unit).Distinct().Count() > 1 ? "Use the same kind of unit for every size."
@@ -239,5 +255,76 @@ sealed class ShopSizePage(string name) : Page
         // Without sizes the unit is still needed, for adding up.
         var unit = sizes.Count > 0 ? sizes[0]!.Value.Unit : old?.Unit ?? Ingredients.Used(Plan).FirstOrDefault(i => i.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Units.FirstOrDefault() ?? "";
         Save(_ => new() { ShopItems = [new() { Name = name, Unit = unit, Sizes = [.. sizes.Select(s => s!.Value.Amount)], Measures = measures, ByHand = true }] }, Close);
+    }
+}
+
+/// <summary>What is at home, as far as the app can tell. Made for looking through it quickly and correcting what is wrong.</summary>
+sealed class HomePage(string? edit) : Page
+{
+    readonly TextBox _new = Ui.Input("Add something you have", example: "200 g feta"), _amount = Ui.Input("Amount");
+    string? _editing = edit, _filled, _error;
+    bool _hooked;
+
+    public HomePage() : this(null) { }
+
+    public override string Title => "At home";
+    public override string Subtitle => "Worked out from your ticks and your plan";
+    public override bool Typing => _editing is not null || !string.IsNullOrEmpty(_new.Text);
+
+    public override Control Body()
+    {
+        var stock = new Home(Plan).At(Now.DateTime);
+        return Ui.Column(12, _error is null ? null : Ui.Warning(_error),
+            stock.Count == 0 ? Ui.Text("Nothing yet.", color: Ui.Muted) : Ui.Rows(stock.Select(s => s.Name.Equals(_editing, StringComparison.OrdinalIgnoreCase) ? EditRow(s) : Row(s))));
+    }
+
+    Control Row(HomeStock s)
+    {
+        var text = Ui.Plain(Ui.Fill(Ui.Text(s.Name, weight: FontWeight.SemiBold), Ui.Text(s.Text)), () => { _editing = s.Name; _error = null; Redraw(); }, $"{s.Name}, {s.Text}. Change it");
+        text.CornerRadius = default;
+        text.MinHeight = 48;
+        var row = Ui.Fill(text, Ui.Link("Gone", () => Count(s.Name, []), $"{s.Name} is gone"));
+        row.HorizontalSpacing = 0;
+        return row;
+    }
+
+    Control EditRow(HomeStock s)
+    {
+        PlainItemPage.Detach(_amount);
+        _amount.Width = 130;
+        if (_filled != _editing) (_filled, _amount.Text) = (_editing, s.Amounts.Any(a => a.Amount is null) ? "" : s.Text);
+        var row = Ui.Fill(Ui.Text(s.Name), _amount, Ui.Link("Save", () =>
+        {
+            // Pieces and grams that cannot be added up are written as 2 + 300 g.
+            var parts = (_amount.Text ?? "").Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var read = parts.Select(p => ShopSizePage.Read(p, s.Amounts.Select(a => a.Unit))).ToList();
+            if (parts is ["0"]) Count(s.Name, []);
+            else if (read.Contains(null)) { _error = "Write the amount like 300 g, 1 l or 2. Leave it empty if you have some."; Redraw(); }
+            else Count(s.Name, read.Count == 0 ? [new()] : [.. read.Select(a => new HomeAmount(a!.Value.Amount, a.Value.Unit))]);
+        }, $"Save the amount of {s.Name}"));
+        row.Margin = new(14, 4, 0, 4);
+        return row;
+    }
+
+    void Count(string name, IReadOnlyList<HomeAmount> amounts) =>
+        Save(s => new() { Home = [Home.Count(s, name, amounts, Now)] }, () => { (_editing, _filled, _error) = (null, null, null); Redraw(); });
+
+    public override Control Bar()
+    {
+        PlainItemPage.Detach(_new);
+        if (!_hooked)
+        {
+            _hooked = true;
+            _new.KeyDown += (_, e) => { if (e.Key == Key.Enter) Add(); };
+        }
+        var add = Ui.Primary("Add", Add);
+        add.Width = 80;
+        return Ui.Fill(_new, add);
+    }
+
+    void Add()
+    {
+        if (IngredientLine.Parse(_new.Text ?? "", Ingredients.Used(Plan).SelectMany(i => i.Units)) is not { } i) return;
+        Save(s => new() { Home = [Home.Count(s, i.Name, [new(i.Amount, i.Amount is null ? "" : i.Unit)], Now)] }, () => { _new.Text = ""; Redraw(); });
     }
 }

@@ -93,6 +93,11 @@ public sealed record ShoppingMark
     /// <summary>Set for lines the user added by hand.</summary>
     public string? ManualName { get; init; }
     public DateTimeOffset UpdatedAt { get; init; }
+    /// <summary>Every time something was ticked off, in the unit of the key. Empty for ticks from before version 0.6.0.</summary>
+    public IReadOnlyList<Purchase> Purchases { get; set; } = [];
+
+    [JsonIgnore]
+    public IReadOnlyList<Purchase> Bought => !Checked ? [] : Purchases.Count > 0 ? Purchases : [new(UpdatedAt, CheckedAmount)];
 }
 
 public sealed record PlanState
@@ -107,6 +112,11 @@ public sealed record PlanState
     public IReadOnlyList<string> DontBuy { get; set; } = [];
 
     public IReadOnlyList<ShopItem> ShopItems { get; set; } = [];
+
+    /// <summary>The last count of each ingredient at home. See <see cref="Core.Home"/> for what is there now.</summary>
+    public IReadOnlyList<HomeItem> Home { get; set; } = [];
+
+    public HomeItem? HomeItem(string name) => Home.FirstOrDefault(i => i.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
 
     public ShopItem? ShopItem(string name) => ShopItems.FirstOrDefault(i => i.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
 
@@ -132,6 +142,8 @@ public sealed record ChangeSet
     /// <summary>Each replaces the one with the same name.</summary>
     public IReadOnlyList<ShopItem> ShopItems { get; set; } = [];
     public IReadOnlyList<string> DeleteShopItems { get; set; } = [];
+    /// <summary>New counts. Each replaces the one with the same name.</summary>
+    public IReadOnlyList<HomeItem> Home { get; set; } = [];
 }
 
 public sealed record ServerInfo(string Version, int ApiVersion);
@@ -142,7 +154,7 @@ public sealed record ErrorResponse(string Error);
 public static class Api
 {
     /// <summary>Raised when an older app or server can no longer talk to the other.</summary>
-    public const int Version = 3;
+    public const int Version = 4;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]

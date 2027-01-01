@@ -54,7 +54,7 @@ public sealed class AppTests : IAsyncLifetime
     Shell _shell = null!;
     Window _window = null!;
 
-    /// <summary>In every test it is the Monday of this week.</summary>
+    /// <summary>In every test it is the morning of the Monday of this week.</summary>
     static readonly DateOnly Monday = new(2030, 1, 7);
     static string Day(DateOnly d) => d.ToString("ddd d MMM", System.Globalization.CultureInfo.InvariantCulture);
 
@@ -86,7 +86,8 @@ public sealed class AppTests : IAsyncLifetime
 
     async Task Start(double width = 412, bool connect = true)
     {
-        MealPlanning.App.Page.Clock = () => Monday;
+        var time = System.Diagnostics.Stopwatch.StartNew();
+        MealPlanning.App.Page.Clock = () => Monday.ToDateTime(new(9, 0)) + time.Elapsed;
         _model = new AppModel(Path.Combine(_dir, "app"), _network);
         if (connect && _model.Connection is null) Assert.Null(await _model.ConnectAsync(_address, _store.NewPairingCode(DateTimeOffset.UtcNow)));
         _shell = new Shell(_model, _platform);
@@ -469,6 +470,45 @@ public sealed class AppTests : IAsyncLifetime
         Assert.True(Light(Of(_shell.Background)) > 0.8);
         await Click("System");
         Assert.Equal(Colours.System, new AppModel(Path.Combine(_dir, "app")).Colours);
+    });
+
+    [Fact]
+    public Task Shows_what_is_at_home_and_takes_corrections() => Run(async () =>
+    {
+        Fill();
+        var at = new DateTimeOffset(Monday.ToDateTime(new(8, 0)));
+        _store.Apply(new ChangeSet { Home = [new() { Name = "Rice", Amounts = [new(900, "g")], At = at, Since = Monday }, new() { Name = "Spinach", Amounts = [new(80, "g")], At = at, Since = Monday }, new() { Name = "Salt", Amounts = [new()], At = at, Since = Monday }] });
+        await Start();
+        await Click("Shopping");
+        Assert.True(Sees("You should have") && Sees("Needs 200 g, you have 80 g") && Sees("120 g"));
+        await Picture("you-should-have");
+        await Click("Coconut milk 400 ml, to buy");
+        await Until(() => _store.State.Marks.Count == 1);
+
+        // From the list straight to the amount.
+        await Click("Rice, 900 g at home. Correct it");
+        await Picture("at-home-edit");
+        await Type("Amount", "a lot");
+        await Click("Save the amount of Rice");
+        Assert.True(Sees("Write the amount like"));
+        await Type("Amount", "0,1 kg");
+        await ClickAndSave("Save the amount of Rice");
+        Assert.Equal(new HomeAmount(100, "g"), _store.State.HomeItem("Rice")!.Amounts.Single());
+        Find("Coconut milk, 400 ml. Change it");
+
+        await Type("Add something you have", "200 g feta");
+        await ClickAndSave("Add");
+        await Type("Add something you have", "Olive oil");
+        await ClickAndSave("Add");
+        Find("Olive oil, Have it. Change it");
+        await Picture("at-home");
+        await ClickAndSave("Spinach is gone");
+        Assert.DoesNotContain("Spinach", All<Button>().Select(NameOf).Where(n => n.StartsWith("Spinach")));
+        await Click("Salt, Have it. Change it");
+        await ClickAndSave("Save the amount of Salt");
+        Find("Salt, Have it. Change it");
+        await Click("Back");
+        Assert.True(Sees("Needs 180 g, you have 100 g") && !Sees("you have 80 g"));
     });
 
     [Fact]

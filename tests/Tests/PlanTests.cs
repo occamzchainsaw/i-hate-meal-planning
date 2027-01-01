@@ -12,7 +12,7 @@ public class PlanTests
     public void Missing_fields_read_as_empty()
     {
         PlanChanges.Apply(new(), System.Text.Json.JsonSerializer.Deserialize("""{"meals":[{"id":"11111111-1111-1111-1111-111111111111","date":"2030-01-01","slot":"Lunch","parts":[{"kind":"Text","name":"x"}]}]}""", CoreJson.Default.ChangeSet)!);
-        foreach (var type in new[] { typeof(PlanState), typeof(ChangeSet), typeof(Recipe), typeof(Cooking), typeof(CookItem), typeof(Meal), typeof(MealPart), typeof(ShoppingMark), typeof(ShopItem), typeof(Measure) })
+        foreach (var type in new[] { typeof(PlanState), typeof(ChangeSet), typeof(Recipe), typeof(Cooking), typeof(CookItem), typeof(Meal), typeof(MealPart), typeof(ShoppingMark), typeof(ShopItem), typeof(Measure), typeof(HomeItem) })
         {
             var made = System.Text.Json.JsonSerializer.Deserialize("""{"id":"11111111-1111-1111-1111-111111111111","name":"x","key":"x","kind":"Text","date":"2030-01-01","slot":"Lunch","shoppingDayId":"11111111-1111-1111-1111-111111111111"}""", CoreJson.Default.GetTypeInfo(type)!)!;
             var nullable = new System.Reflection.NullabilityInfoContext();
@@ -208,6 +208,15 @@ public class ShoppingTests
         s = Mark(s, Shopping.Tick(s, ShopWed, Line(s, "Milk"), true, T.AddMinutes(1)));
         Assert.True(Line(Milk(s, 1500), "Milk").Checked);
         Assert.False(Line(Milk(s, 1600), "Milk").Checked);
+    }
+
+    [Fact]
+    public void A_package_that_is_a_hair_too_small_can_be_ticked_off()
+    {
+        var s = Shops(Buying(new Ingredient("Milk", 1000.5m, "ml")), Sold("Milk", "ml", 1000));
+        Assert.Equal("1 l", Line(s, "Milk").Text);
+        s = Mark(s, Shopping.Tick(s, ShopWed, Line(s, "Milk"), true, T));
+        Assert.True(Line(s, "Milk").Checked);
     }
 
     [Fact]

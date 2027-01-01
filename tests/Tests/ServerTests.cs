@@ -231,6 +231,37 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Claude_reads_and_corrects_what_is_at_home()
+    {
+        _store.Apply(Everything());
+        await using var claude = await Claude();
+        async Task<JsonElement> Call(string tool, string json)
+        {
+            var r = await claude.CallToolAsync(tool, Args(json));
+            Assert.True(r.IsError is not true, Text(r));
+            return JsonDocument.Parse(Text(r)).RootElement;
+        }
+        static Dictionary<string, string?> Amounts(JsonElement list, string amount) => list.EnumerateArray().ToDictionary(i => i.GetProperty("name").GetString()!, i => i.GetProperty(amount).GetString());
+        // A tool that returns a list wraps it.
+        static JsonElement List(JsonElement r) => r.ValueKind == JsonValueKind.Array ? r : r.GetProperty("result");
+
+        Assert.Contains("ask whether the amounts", claude.ServerInstructions);
+        await Call("set_at_home", """{ "items": [{ "name": "rice", "amount": 0.3, "unit": "kg" }, { "name": "Salt" }, { "name": "Feta", "amount": 200, "unit": "g" }, { "name": "Onion", "amount": 1 }] }""");
+        var home = List(await Call("set_at_home", """{ "items": [{ "name": "Onion", "amount": 0 }] }"""));
+        Assert.Equal(new() { ["Feta"] = "200 g", ["rice"] = "300 g", ["Salt"] = "Have it" }, Amounts(home, "amount"));
+        Assert.Equal(home.ToString(), List(await Call("get_at_home", "{}")).ToString());
+
+        // Before the sample week there is everything, after it what the plan leaves.
+        Assert.Equal("300 g", Amounts((await Call("get_plan", """{ "from": "2030-01-01", "to": "2030-01-06" }""")).GetProperty("atHome"), "amount")["rice"]);
+        Assert.Equal("120 g", Amounts((await Call("get_plan", """{ "from": "2030-01-07", "to": "2030-01-13" }""")).GetProperty("atHome"), "amount")["rice"]);
+
+        var shopping = await Call("get_shopping_list", """{ "date": "2030-01-02" }""");
+        Assert.Equal(new() { ["Rice"] = "300 g", ["Salt"] = "Have it" }, Amounts(shopping.GetProperty("atHome"), "have"));
+        Assert.DoesNotContain("Rice", Amounts(shopping.GetProperty("items"), "buy").Keys);
+        Assert.Equal(4, new Store(_dir).State.Home.Count);
+    }
+
+    [Fact]
     public async Task Every_tool_answers()
     {
         _store.Apply(Everything());

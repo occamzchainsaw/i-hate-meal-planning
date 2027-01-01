@@ -6,7 +6,9 @@ namespace MealPlanning.Core;
 /// <param name="Bought">What is already ticked off, when the plan has come to need more than that.</param>
 /// <param name="Why">What it is for.</param>
 /// <param name="Mark">What the user did to this line so far.</param>
-public sealed record ShoppingLine(string Key, string Name, decimal? Amount, string Unit, string Text, string Exact, decimal? Bought, string Why, bool Checked, bool Manual, ShoppingMark? Mark)
+/// <param name="Home">What there is at home of it, for reading. Empty if there is none.</param>
+/// <param name="AtHome">True if that is enough, so there is nothing to buy.</param>
+public sealed record ShoppingLine(string Key, string Name, decimal? Amount, string Unit, string Text, string Exact, decimal? Bought, string Why, bool Checked, bool Manual, ShoppingMark? Mark, string Home = "", bool AtHome = false)
 {
     public decimal? Total => Amount is null ? null : Amount + (Bought ?? 0);
 }
@@ -24,37 +26,23 @@ public static class Shopping
         var until = NextShop(state, day) ?? DateOnly.MaxValue;
         bool Covers(DateOnly d) => d >= day.Date && d < until;
 
+        var home = new Home(state);
         var needs = new Dictionary<string, Need>();
-        void Add(string name, decimal? amount, string unit, string why)
+        foreach (var use in Home.Uses(state).Where(u => Covers(u.Date)))
         {
-            if (!state.IsBought(name)) return;
-            var (factor, u) = Amounts.Base(unit);
-            var written = Key(name, u);
-            var shop = state.ShopItem(name);
+            var (_, u) = Amounts.Base(use.Unit);
+            var written = Key(use.Name, u);
+            var shop = state.ShopItem(use.Name);
             // In the shop's unit, so 2 apples and 300 g of apples become one line.
-            var turned = amount is null ? 1 : shop?.Factor(u);
-            if (shop is not null && turned is { } t) (factor, u) = (factor * t, shop.Unit);
+            var turned = use.Amount is null ? 1 : shop?.Factor(u);
+            if (shop is not null && turned is not null) u = shop.Unit;
             else shop = null;
-            var key = Key(name, u);
-            if (!needs.TryGetValue(key, out var need)) needs[key] = need = new(name.Trim(), u, shop);
+            var key = Key(use.Name, u);
+            if (!needs.TryGetValue(key, out var need)) needs[key] = need = new(use.Name.Trim(), u, shop);
             need.Written[written] = turned ?? 1;
-            if (amount is { } a) need.Amount = (need.Amount ?? 0) + a * factor;
-            if (!need.Why.Contains(why)) need.Why.Add(why);
+            need.HasAmount |= use.Amount is not null;
+            if (!need.Why.Contains(use.Why)) need.Why.Add(use.Why);
         }
-        void AddRecipe(Recipe recipe, int portions, string why)
-        {
-            foreach (var i in recipe.Ingredients) Add(i.Name, i.Amount * portions / recipe.Portions, i.Unit, why);
-        }
-
-        foreach (var cooking in state.Cookings.Where(c => Covers(c.Date)).OrderBy(c => c.Date))
-            foreach (var item in cooking.Items)
-                if (state.Recipe(item.RecipeId) is { } recipe) AddRecipe(recipe, item.Portions, recipe.Name);
-                else Add(item.Name, item.AmountPerPortion * item.Portions, item.Unit, $"{cooking.Date:ddd} cooking");
-
-        foreach (var meal in state.Meals.Where(m => Covers(m.Date)).OrderBy(m => m.Date).ThenBy(m => m.Slot))
-            foreach (var part in meal.Parts)
-                if (part.Kind == PartKind.Quick && state.Recipe(part.RecipeId) is { } recipe) AddRecipe(recipe, part.Portions, recipe.Name);
-                else if (part.Kind == PartKind.Item) Add(part.Name, part.Amount, part.Unit, $"{meal.Date:ddd} {meal.Slot.ToString().ToLowerInvariant()}");
 
         var marks = state.Marks.Where(m => m.ShoppingDayId == day.Id).ToDictionary(m => m.Key);
         var lines = new List<ShoppingLine>();
@@ -63,16 +51,51 @@ public static class Shopping
             var mark = marks.GetValueOrDefault(key);
             // A shop size can change the unit of a line that already has a tick or an edit.
             if (mark is null && need.Written.Count == 1 && need.Written.First() is var (written, turned) && marks.TryGetValue(written, out var old))
-                mark = old with { Key = key, CheckedAmount = old.CheckedAmount * turned, AmountOverride = old.AmountOverride * turned };
+                mark = old with { Key = key, CheckedAmount = old.CheckedAmount * turned, AmountOverride = old.AmountOverride * turned, Purchases = [.. old.Bought.Select(p => p with { Amount = p.Amount * turned })] };
             if (mark is { Removed: true }) continue;
 
-            var needed = mark?.AmountOverride ?? need.Amount;
-            decimal? bought = mark is { Checked: true } ? mark.CheckedAmount ?? needed : null;
-            var isChecked = mark is { Checked: true } && !(needed > bought + 0.01m);
+            var ticked = mark is { Checked: true };
             var why = string.Join(", ", need.Why);
-            if (bought is not null && !isChecked) why = "More than you ticked off. " + why;
-            var amount = isChecked ? bought : needed - (bought ?? 0);
+            var cover = home.Covers(need.Name, day, NextShop(state, day)).GetValueOrDefault(need.Unit);
+            var have = mark?.AmountOverride is null ? Home.Describe(cover?.Have ?? []) : "";
+
+            // What is still to buy. Null if it has no amount, as with salt.
+            decimal? open;
+            bool enough;
+            if (mark?.AmountOverride is { } own)
+            {
+                open = ticked ? own - (mark.CheckedAmount ?? own) : own;
+                enough = open <= 0.01m;
+            }
+            else if (!need.HasAmount)
+            {
+                open = null;
+                enough = ticked || cover is not { LacksSome: true };
+            }
+            else
+            {
+                List<decimal?> bought = [.. home.BoughtFor(need.Name, need.Unit, day)];
+                var lack = cover?.Lack ?? 0;
+                open = bought.Contains(null) ? 0 : lack - bought.Sum();
+                // Packages may be that much too small.
+                enough = open <= Math.Max(0.01m, lack * 0.0011m);
+            }
+
+            if (enough && !ticked)
+            {
+                // Without a cover it was used before the last count.
+                if (cover is not null)
+                    lines.Add(new(key, need.Name, need.HasAmount ? cover.Need : null, need.Unit, have, need.HasAmount ? Amounts.Format(cover.Need, need.Unit) : "", null, why, false, false, mark, have, true));
+                continue;
+            }
+
+            var amount = enough ? mark!.CheckedAmount : open;
             var (text, exact) = (Amounts.Format(amount, need.Unit), "");
+            if (!enough && ticked)
+            {
+                why = (state.HomeItem(need.Name)?.At > mark!.Bought[^1].At ? "You have less than planned. " : "More than you ticked off. ") + why;
+                have = "";
+            }
             if (amount is { } a && mark?.AmountOverride is null && need.Shop?.Packages(a) is { Count: > 0 } packages)
             {
                 text = need.Shop.Describe(packages);
@@ -80,19 +103,27 @@ public static class Shopping
                 if (Math.Abs(total - a) > a / 1000) exact = Amounts.Format(a, need.Unit);
                 amount = total;
             }
-            lines.Add(new(key, need.Name, amount, need.Unit, text, exact, isChecked ? null : bought, why, isChecked, false, mark));
+            if (have != "" && !enough) exact = Amounts.Format(cover!.Need, need.Unit);
+            lines.Add(new(key, need.Name, amount, need.Unit, text, exact, ticked && !enough ? mark!.CheckedAmount : null, why, enough, false, mark, enough ? "" : have));
         }
         foreach (var mark in marks.Values.Where(m => m.ManualName is not null && !m.Removed).OrderBy(m => m.Key))
             lines.Add(new(mark.Key, mark.ManualName!, null, "", "", "", null, "Added by you", mark.Checked, true, mark));
         return [.. lines.OrderBy(l => l.Manual).ThenBy(l => l.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
-    static ShoppingMark Current(PlanState state, ShoppingDay day, ShoppingLine line, DateTimeOffset now) =>
-        (state.Marks.FirstOrDefault(m => m.ShoppingDayId == day.Id && m.Key == line.Key) ?? line.Mark
-            ?? new ShoppingMark { ShoppingDayId = day.Id, Key = line.Key }) with { UpdatedAt = now };
+    static ShoppingMark Current(PlanState state, ShoppingDay day, ShoppingLine line, DateTimeOffset now)
+    {
+        var mark = state.Marks.FirstOrDefault(m => m.ShoppingDayId == day.Id && m.Key == line.Key) ?? line.Mark ?? new ShoppingMark { ShoppingDayId = day.Id, Key = line.Key };
+        return mark with { UpdatedAt = now, Purchases = mark.Bought };
+    }
 
-    public static ShoppingMark Tick(PlanState state, ShoppingDay day, ShoppingLine line, bool on, DateTimeOffset now) =>
-        Current(state, day, line, now) with { Checked = on, CheckedAmount = on ? line.Total : null };
+    public static ShoppingMark Tick(PlanState state, ShoppingDay day, ShoppingLine line, bool on, DateTimeOffset now)
+    {
+        var mark = Current(state, day, line, now);
+        return on
+            ? mark with { Checked = true, CheckedAmount = line.Total, Purchases = [.. mark.Purchases, new(now, line.Amount)] }
+            : mark with { Checked = false, CheckedAmount = null, Purchases = [] };
+    }
 
     public static ShoppingMark Remove(PlanState state, ShoppingDay day, ShoppingLine line, DateTimeOffset now) =>
         Current(state, day, line, now) with { Removed = true };
@@ -112,7 +143,7 @@ public static class Shopping
         public ShopItem? Shop { get; } = shop;
         /// <summary>The keys this line would have without a shop size, and how to turn their amounts into the shop's unit.</summary>
         public Dictionary<string, decimal> Written { get; } = [];
-        public decimal? Amount { get; set; }
+        public bool HasAmount { get; set; }
         public List<string> Why { get; } = [];
     }
 }
