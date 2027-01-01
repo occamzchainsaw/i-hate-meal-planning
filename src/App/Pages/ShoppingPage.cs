@@ -64,7 +64,6 @@ sealed class ShoppingPage(Guid? dayId) : Page
             page.Children.Add(Ui.Heading("You should have"));
             page.Children.Add(Ui.Rows(lines.Where(l => l.AtHome).Select(HomeRow)));
         }
-        page.Children.Add(Ui.Secondary("What you have at home", () => Open(new HomePage())));
         page.Children.Add(Ui.Secondary("Things you never buy", () => Open(new DontBuyPage())));
         page.Children.Add(Ui.Confirm("Remove this shopping day", "Really remove? Its ticks and your own items go too.", () => Save(_ => new() { DeleteShoppingDays = [day.Id] }, () => { _day = null; Redraw(); })));
         return page;

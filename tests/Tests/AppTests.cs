@@ -509,6 +509,17 @@ public sealed class AppTests : IAsyncLifetime
         Find("Salt, Have it. Change it");
         await Click("Back");
         Assert.True(Sees("Needs 180 g, you have 100 g") && !Sees("you have 80 g"));
+
+        // It has a tab of its own, also without any shopping day.
+        _store.Apply(new ChangeSet { DeleteShoppingDays = [.. _store.State.ShoppingDays.Select(d => d.Id)] });
+        await Click("At home");
+        Find("At home, selected");
+        Find("Rice, 100 g. Change it");
+        await Picture("at-home-tab");
+        _window.Width = 360;
+        await Picture("at-home-narrow");
+        _window.Width = 1280;
+        await Picture("at-home-wide");
     });
 
     [Fact]

@@ -283,6 +283,7 @@ sealed class Shell : UserControl
             Tab("Plan", Ui.PlanIcon, () => new WeekPage(), root is WeekPage),
             Tab("Recipes", Ui.RecipeIcon, () => new RecipesPage(), root is RecipesPage),
             Tab("Shopping", Ui.ShoppingIcon, () => new ShoppingPage(), root is ShoppingPage),
+            Tab("At home", Ui.HomeIcon, () => new HomePage(), root is HomePage),
             Tab("Settings", Ui.Gear, () => new SettingsPage(), root is SettingsPage),
         ];
         return new Border { Background = Ui.Surface, BorderBrush = Ui.Line, BorderThickness = Wide ? new(0, 0, 0, 1) : new(0, 1, 0, 0), Padding = Wide ? new(16, 6) : default, Child = Wide ? Ui.Row(4, tabs) : Ui.Even(0, tabs) };

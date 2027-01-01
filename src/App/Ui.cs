@@ -163,6 +163,7 @@ static class Ui
 
     public const string Back = "M15,5 L8,12 L15,19", Left = Back, Right = "M9,5 L16,12 L9,19", Plus = "M12,5 L12,19 M5,12 L19,12", Gear = "M4,7 L20,7 M4,17 L20,17 M9,4 L9,10 M15,14 L15,20",
         PlanIcon = "M4,6 L20,6 L20,20 L4,20 Z M4,10 L20,10 M9,3 L9,8 M15,3 L15,8", RecipeIcon = "M5,4 L17,4 L19,6 L19,20 L5,20 Z M9,9 L15,9 M9,13 L15,13",
+        HomeIcon = "M4,11 L12,4 L20,11 M6,9.5 L6,20 L18,20 L18,9.5 M10,20 L10,14 L14,14 L14,20",
         ShoppingIcon = "M4,6 L5.5,7.5 L8,5 M4,12 L5.5,13.5 L8,11 M4,18 L5.5,19.5 L8,17 M12,6 L20,6 M12,12 L20,12 M12,18 L20,18";
 
     public static Control Stepper(string what, int value, Action<int> set, int min = 1) => Row(0,
